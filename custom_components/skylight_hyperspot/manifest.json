@@ -1,10 +1,15 @@
 {
   "domain": "skylight_hyperspot",
   "name": "Skylight Hyperspot",
+  "codeowners": [
+    "@DonColAnd"
+  ],
   "config_flow": true,
   "dependencies": [],
+  "documentation": "https://github.com/DonColAnd/ha-skylight-hyperspot",
   "integration_type": "device",
   "iot_class": "local_push",
+  "issue_tracker": "https://github.com/DonColAnd/ha-skylight-hyperspot/issues",
   "requirements": [],
-  "version": "0.3.2"
+  "version": "0.3.3"
 }

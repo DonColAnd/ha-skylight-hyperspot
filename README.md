@@ -2,6 +2,10 @@
 
 Custom Home Assistant integration for Skylight Hyperspot aquarium lights.
 
+![Skylight Hyperspot icon](custom_components/skylight_hyperspot/brand/icon.png)
+
+[![Open in Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=DonColAnd&repository=ha-skylight-hyperspot&category=integration)
+
 ## Features
 
 - Local control
