@@ -54,4 +54,6 @@ class SkylightHyperspotAutoButton(SkylightEntity, ButtonEntity):
                 self.api.auto,
                 "Could not resume the Skylight Hyperspot schedule. Check the connection.",
             )
+            if self.api.on_schedule is not None:
+                await self.api.on_schedule()
             self.async_write_ha_state()

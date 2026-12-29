@@ -11,7 +11,7 @@ Custom Home Assistant integration for Skylight Hyperspot aquarium lights.
 - Local control
 - Brightness control
 - Color temperature / warm-white / cold-white mixing
-- Auto mode button
+- Auto mode button with live AQCT-3 state synchronization
 - No cloud required
 
 ## Notes
@@ -39,7 +39,7 @@ Known behavior:
 - May not instantly apply the current schedule state
 - Behavior may differ between firmware versions and Skylight models
 
-The exact native app auto/schedule mechanism is still being reverse engineered.
+The lamp retains and executes its own saved schedule. On the tested AQCT-3, Home Assistant reads the resulting output immediately after resuming the schedule and then every 60 seconds. It never rewrites the saved schedule.
 
 ## Installation
 
@@ -66,9 +66,13 @@ If the integration is not listed yet, add the custom repository as a fallback:
 
 ### State and connection recovery
 
-The available local API does not expose a reliable readback of light power, brightness or color temperature. Home Assistant therefore displays an **assumed state**, restoring its last known settings after a restart without transmitting a command to the lamp. The initial state is unknown until a successful command or previously saved state is available. Changes made in the native app or by the lamp's own schedule may not be reflected by the light entity.
+For the tested AQCT-3 (firmware `1.6.5.U.0`), the local `ctrl=g7` readback reports the operating mode and both actual PWM outputs, including during the lamp's native schedule. The integration uses these values to update on/off and brightness immediately after commands and every 60 seconds. Color temperature is an approximate reconstruction from the warm/cold channel mix, not a sensor measurement. Brightness is the brighter channel's normalized intensity, matching the integration's existing command convention.
 
-Both entities periodically check the lamp using a read-only firmware query (every 60 seconds). If the connection drops they become unavailable; after a successful check they recover automatically without restarting Home Assistant. Failed commands report a service-call error rather than silently succeeding. No automatic replay of a failed command is attempted.
+The native schedule remains on the lamp. Resuming it outside the lighting window reports **off** instead of keeping the last manual brightness; the sunrise/sunset follows via polling. A missing or unrecognized readback never claims a specific scheduled brightness. Other models/firmwares fall back to **assumed state** and firmware reachability polling; when switching to Auto, state becomes unknown until a valid readback or a new manual command. The last manual brightness and color preference is restored independently after a restart. No startup or polling command changes the lighting.
+
+The status response contains device/network metadata. Only mode and two validated numeric channel values are interpreted; no raw response, credentials, or network metadata is logged or stored. Unknown formats are rejected conservatively.
+
+Both entities periodically check reachability (every 60 seconds); the button uses the read-only firmware query. If the connection drops they become unavailable; after a successful check they recover automatically without restarting Home Assistant. Failed commands report a service-call error rather than silently succeeding. No automatic replay of a failed command is attempted.
 
 ## Disclaimer
 

@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from aiohttp import ClientConnectionError
-from custom_components.skylight_hyperspot.api import SkylightApiError, SkylightHyperspotApi
+from custom_components.skylight_hyperspot.api import LampStatus, SkylightApiError, SkylightHyperspotApi, parse_status
 
 
 def make_api(body="1.2.3", status=200):
@@ -64,3 +64,35 @@ async def test_http_failure_raises_and_closes_response():
     with pytest.raises(SkylightApiError):
         await api.turn_off()
     context.__aexit__.assert_awaited_once()
+
+
+# Synthetic fixtures mirror the observed tab-delimited layout, without any real device/network metadata.
+def g7(mode="1", cold="0", warm="0", extended=False, model="AQCT-3"):
+    prefix = ["004100420043", model.encode("utf-16-le").hex(), "001122334455", "1", "", "0"]
+    if extended:
+        prefix += ["dummy", "dummy"]
+    suffix = [mode, "8", "0\n19000", cold, warm, "0", "0", "50", "0\n100", "1", "placeholder", "placeholder", "placeholder", "36", "0", "1"]
+    return "\t".join(prefix + suffix) + "\t"
+
+
+@pytest.mark.parametrize("extended", [False, True])
+def test_parse_status_both_observed_layouts(extended):
+    assert parse_status(g7(extended=extended)) == LampStatus(True, 0, 0)
+    assert parse_status(g7("0", "120", "218", extended)) == LampStatus(False, 120, 218)
+
+
+@pytest.mark.parametrize("command,pwm", [(0, 0), (100, 32), (500, 71), (1000, 120), (2000, 218), (2500, 266), (5000, 511), (10000, 1000)])
+def test_hardware_calibration(command, pwm):
+    assert abs(LampStatus(False, pwm, pwm).channels[0] - command / 10000) < 0.001
+
+
+@pytest.mark.parametrize("body", ["", "<html>no</html>", g7("2"), g7(cold="-1"), g7(warm="1001"), g7(model="OTHER"), g7(cold="nan"), g7().replace("0\n19000", "broken")])
+def test_invalid_or_unknown_status_not_interpreted(body):
+    assert parse_status(body) is None
+
+
+@pytest.mark.asyncio
+async def test_status_query_is_read_only():
+    api, session, _ = make_api(g7("1", "511", "315"))
+    assert await api.status() == LampStatus(True, 511, 315)
+    session.get.assert_called_once_with("http://lamp.example/scheduleSettings", params={"ctrl":"g7"}, allow_redirects=False)

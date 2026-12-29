@@ -16,7 +16,7 @@ from pytest_homeassistant_custom_component.common import (
     mock_restore_cache_with_extra_data,
 )
 
-from custom_components.skylight_hyperspot.api import SkylightApiError, SkylightHyperspotApi
+from custom_components.skylight_hyperspot.api import LampStatus, SkylightApiError, SkylightHyperspotApi
 from custom_components.skylight_hyperspot.const import DOMAIN
 from custom_components.skylight_hyperspot.config_flow import _normalize_host
 
@@ -33,8 +33,10 @@ def lamp():
         patch.object(SkylightHyperspotApi, "set_manual", new_callable=AsyncMock) as manual,
         patch.object(SkylightHyperspotApi, "turn_off", new_callable=AsyncMock) as off,
         patch.object(SkylightHyperspotApi, "auto", new_callable=AsyncMock) as auto,
+        patch.object(SkylightHyperspotApi, "status", new_callable=AsyncMock) as status,
     ):
         firmware.return_value = "1.2.3"
+        status.return_value = None
         manual.return_value = "OK"
         off.return_value = "OK"
         auto.return_value = "Lamp is turned on."
@@ -256,4 +258,89 @@ async def test_poll_marks_idle_entities_unavailable_then_recovers(hass, enable_c
     assert hass.states.get(LIGHT).state == STATE_UNKNOWN
     assert hass.states.get(BUTTON).state != STATE_UNAVAILABLE
     assert not manual.await_count and not off.await_count and not auto.await_count
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_live_schedule_off_and_ramp(hass, enable_custom_integrations, lamp, freezer):
+    firmware, manual, off, auto = lamp
+    # 100% cold manual, then the native schedule owns the lamp.
+    SkylightHyperspotApi.status.return_value = LampStatus(False, 1000, 511)
+    entry = await setup(hass)
+    assert hass.states.get(LIGHT).state == STATE_ON
+    assert hass.states.get(LIGHT).attributes["brightness"] == 255
+    assert hass.states.get(LIGHT).attributes["state_source"] == "reported_pwm"
+    assert not hass.states.get(LIGHT).attributes.get("assumed_state", False)
+    assert hass.states.get(LIGHT).attributes["operating_mode"] == "manual"
+    SkylightHyperspotApi.status.return_value = LampStatus(True, 0, 0)
+    await call(hass, BUTTON, "press")
+    assert hass.states.get(LIGHT).state == STATE_OFF
+    assert hass.states.get(LIGHT).attributes["operating_mode"] == "schedule"
+    SkylightHyperspotApi.status.return_value = LampStatus(True, 120, 218)
+    await tick(hass, freezer)
+    assert hass.states.get(LIGHT).state == STATE_ON
+    assert hass.states.get(LIGHT).attributes["brightness"] == 51
+    assert 3600 < hass.states.get(LIGHT).attributes["color_temp_kelvin"] < 3700
+    SkylightHyperspotApi.status.return_value = LampStatus(True, 511, 315)
+    await tick(hass, freezer)
+    assert hass.states.get(LIGHT).attributes["brightness"] == 128
+    assert auto.await_count == 1 and not manual.await_count and not off.await_count
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_live_status_overrides_restore_and_missing_readback_unknown(hass, enable_custom_integrations, lamp, freezer):
+    mock_restore_cache(hass, [State(LIGHT, STATE_ON, {"brightness": 255})])
+    SkylightHyperspotApi.status.return_value = LampStatus(True, 0, 0)
+    entry = await setup(hass)
+    assert hass.states.get(LIGHT).state == STATE_OFF
+    SkylightHyperspotApi.status.return_value = None
+    await tick(hass, freezer)
+    assert hass.states.get(LIGHT).state == STATE_UNKNOWN
+    assert hass.states.get(LIGHT).attributes["state_source"] == "unknown"
+    SkylightHyperspotApi.status.return_value = LampStatus(True, 511, 511)
+    await tick(hass, freezer)
+    assert hass.states.get(LIGHT).state == STATE_ON
+    assert hass.states.get(LIGHT).attributes["brightness"] == 128
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_unknown_protocol_schedule_never_keeps_manual_state(hass, enable_custom_integrations, lamp):
+    entry = await setup(hass)
+    await call(hass, LIGHT, "turn_on", brightness=255)
+    assert hass.states.get(LIGHT).state == STATE_ON
+    await call(hass, BUTTON, "press")
+    assert hass.states.get(LIGHT).state == STATE_UNKNOWN
+    assert hass.states.get(LIGHT).attributes["operating_mode"] == "schedule"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_live_manual_service_then_schedule_and_restore(hass, enable_custom_integrations, lamp):
+    firmware, manual, off, auto = lamp
+    SkylightHyperspotApi.status.return_value = LampStatus(True, 0, 0)
+    entry = await setup(hass)
+    async def manual_result(cold, warm):
+        def pwm(value):
+            return 0 if value == 0 else round(22 + 978 * value / 10000)
+        SkylightHyperspotApi.status.return_value = LampStatus(False, pwm(cold), pwm(warm))
+        return "Lamp is in manual mode."
+    manual.side_effect = manual_result
+    await call(hass, LIGHT, "turn_on", brightness=204, color_temp_kelvin=4600)
+    assert hass.states.get(LIGHT).attributes["brightness"] == 204
+    assert hass.states.get(LIGHT).attributes["operating_mode"] == "manual"
+    async def auto_result():
+        SkylightHyperspotApi.status.return_value = LampStatus(True, 0, 0)
+        return "Lamp is turned on."
+    auto.side_effect = auto_result
+    await call(hass, BUTTON, "press")
+    assert hass.states.get(LIGHT).state == STATE_OFF
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(LIGHT).state == STATE_OFF
+    await call(hass, LIGHT, "turn_on")
+    assert hass.states.get(LIGHT).attributes["brightness"] == 204
+    assert abs(hass.states.get(LIGHT).attributes["color_temp_kelvin"] - 4600) <= 5
     assert await hass.config_entries.async_unload(entry.entry_id)

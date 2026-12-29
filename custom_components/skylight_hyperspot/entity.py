@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Callable
 
 from homeassistant.exceptions import HomeAssistantError
@@ -12,14 +11,14 @@ from .api import SkylightApiError, SkylightHyperspotApi
 
 
 class SkylightEntity(Entity):
-    """Poll only reachability: the API cannot read current lighting settings."""
+    """Shared reachability polling and serialization of device commands."""
 
     _attr_should_poll = True
     _attr_available = False
 
     def __init__(self, api: SkylightHyperspotApi) -> None:
         self.api = api
-        self._command_lock = asyncio.Lock()
+        self._command_lock = api.command_lock
 
     async def async_update(self) -> None:
         """Keep probing even when unavailable, and recover without a reload."""
