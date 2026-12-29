@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-import asyncio
+from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 from homeassistant.components.light import (
@@ -10,10 +11,12 @@ from homeassistant.components.light import (
     LightEntity,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
-from .api import SkylightApiError, SkylightHyperspotApi
+from .api import SkylightHyperspotApi
 from .const import (
     CONF_NAME,
     DEFAULT_BRIGHTNESS,
@@ -21,9 +24,11 @@ from .const import (
     DOMAIN,
     MAX_KELVIN,
     MIN_KELVIN,
+    POLL_INTERVAL_SECONDS,
 )
+from .entity import SkylightEntity
 
-SEND_DELAY = 0.25
+SCAN_INTERVAL = timedelta(seconds=POLL_INTERVAL_SECONDS)
 
 
 async def async_setup_entry(
@@ -32,13 +37,31 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     api: SkylightHyperspotApi = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([SkylightHyperspotLight(api, entry)])
+    async_add_entities([SkylightHyperspotLight(api, entry)], update_before_add=True)
 
 
-class SkylightHyperspotLight(LightEntity):
+@dataclass
+class SkylightLightStoredData(ExtraStoredData):
+    """Persist the last successful command, including during an outage."""
+
+    is_on: bool | None
+    brightness: int
+    kelvin: int
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "is_on": self.is_on,
+            ATTR_BRIGHTNESS: self.brightness,
+            ATTR_COLOR_TEMP_KELVIN: self.kelvin,
+        }
+
+
+class SkylightHyperspotLight(SkylightEntity, LightEntity, RestoreEntity):
     """Skylight Hyperspot light entity."""
 
     _attr_has_entity_name = True
+    _attr_assumed_state = True
+    _attr_should_poll = True
     _attr_name = None
     _attr_supported_color_modes = {ColorMode.COLOR_TEMP}
     _attr_color_mode = ColorMode.COLOR_TEMP
@@ -46,7 +69,7 @@ class SkylightHyperspotLight(LightEntity):
     _attr_max_color_temp_kelvin = MAX_KELVIN
 
     def __init__(self, api: SkylightHyperspotApi, entry: ConfigEntry) -> None:
-        self.api = api
+        super().__init__(api)
         self.entry = entry
 
         name = entry.data[CONF_NAME]
@@ -59,12 +82,41 @@ class SkylightHyperspotLight(LightEntity):
             "model": "Hyperspot",
         }
 
-        self._attr_is_on = False
+        self._attr_is_on = None
         self._attr_brightness = DEFAULT_BRIGHTNESS
         self._attr_color_temp_kelvin = DEFAULT_KELVIN
-        self._attr_available = True
 
-        self._send_task: asyncio.Task | None = None
+    @staticmethod
+    def _valid_int(value: Any, minimum: int, maximum: int, default: int) -> int:
+        if type(value) is int and minimum <= value <= maximum:
+            return value
+        return default
+
+    async def async_added_to_hass(self) -> None:
+        """Restore HA's last known settings without sending any lamp command."""
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        extra = await self.async_get_last_extra_data()
+        values = extra.as_dict() if extra is not None else {}
+        if type(values.get("is_on")) is bool:
+            self._attr_is_on = values["is_on"]
+        elif last is not None and last.state in (STATE_ON, STATE_OFF):
+            self._attr_is_on = last.state == STATE_ON
+        attributes = last.attributes if last is not None else {}
+        self._attr_brightness = self._valid_int(
+            values.get(ATTR_BRIGHTNESS, attributes.get(ATTR_BRIGHTNESS)),
+            1, 255, DEFAULT_BRIGHTNESS,
+        )
+        self._attr_color_temp_kelvin = self._valid_int(
+            values.get(ATTR_COLOR_TEMP_KELVIN, attributes.get(ATTR_COLOR_TEMP_KELVIN)),
+            MIN_KELVIN, MAX_KELVIN, DEFAULT_KELVIN,
+        )
+
+    @property
+    def extra_restore_state_data(self) -> ExtraStoredData:
+        return SkylightLightStoredData(
+            self._attr_is_on, self._attr_brightness, self._attr_color_temp_kelvin
+        )
 
     def _kelvin_to_mix(self, kelvin: int) -> int:
         """Map Kelvin to the app-like mix slider.
@@ -82,13 +134,9 @@ class SkylightHyperspotLight(LightEntity):
             * 100
         )
 
-    def _calculate_values(self) -> tuple[int, int]:
-        brightness = self._attr_brightness or 0
+    def _calculate_values(self, brightness: int, kelvin: int) -> tuple[int, int]:
         intensity = brightness / 255
-
-        mix = self._kelvin_to_mix(
-            self._attr_color_temp_kelvin or DEFAULT_KELVIN
-        )
+        mix = self._kelvin_to_mix(kelvin)
 
         if mix <= 50:
             cold_percent = 100
@@ -102,52 +150,27 @@ class SkylightHyperspotLight(LightEntity):
 
         return cold, warm
 
-    async def _delayed_send(self) -> None:
-        await asyncio.sleep(SEND_DELAY)
-
-        cold, warm = self._calculate_values()
-
-        try:
-            await self.api.set_manual(cold, warm)
-        except SkylightApiError:
-            self._attr_available = False
-        else:
-            self._attr_available = True
-
-        self.async_write_ha_state()
-
-    def _schedule_send(self) -> None:
-        if self._send_task and not self._send_task.done():
-            self._send_task.cancel()
-
-        self._send_task = asyncio.create_task(self._delayed_send())
-
     async def async_turn_on(self, **kwargs: Any) -> None:
-        if ATTR_BRIGHTNESS in kwargs:
-            self._attr_brightness = kwargs[ATTR_BRIGHTNESS]
-        elif not self._attr_brightness:
-            self._attr_brightness = DEFAULT_BRIGHTNESS
-
-        if ATTR_COLOR_TEMP_KELVIN in kwargs:
-            self._attr_color_temp_kelvin = kwargs[ATTR_COLOR_TEMP_KELVIN]
-
-        self._attr_is_on = True
-        self.async_write_ha_state()
-
-        self._schedule_send()
+        # Keep commands awaited so failures reach Home Assistant's service caller.
+        # Commit assumed state only once the lamp acknowledges the command.
+        async with self._command_lock:
+            brightness = kwargs.get(ATTR_BRIGHTNESS, self._attr_brightness)
+            kelvin = kwargs.get(ATTR_COLOR_TEMP_KELVIN, self._attr_color_temp_kelvin)
+            cold, warm = self._calculate_values(brightness, kelvin)
+            await self._async_command(
+                lambda: self.api.set_manual(cold, warm),
+                "Could not set the Skylight Hyperspot light. Check the connection.",
+            )
+            self._attr_is_on = True
+            self._attr_brightness = brightness
+            self._attr_color_temp_kelvin = kelvin
+            self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        if self._send_task and not self._send_task.done():
-            self._send_task.cancel()
-
-        self._attr_is_on = False
-        self.async_write_ha_state()
-
-        try:
-            await self.api.turn_off()
-        except SkylightApiError:
-            self._attr_available = False
-        else:
-            self._attr_available = True
-
-        self.async_write_ha_state()
+        async with self._command_lock:
+            await self._async_command(
+                self.api.turn_off,
+                "Could not turn off the Skylight Hyperspot light. Check the connection.",
+            )
+            self._attr_is_on = False
+            self.async_write_ha_state()

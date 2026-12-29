@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from aiohttp import ClientError, ClientSession
 
@@ -19,6 +19,7 @@ class SkylightHyperspotApi:
     host: str
     session: ClientSession
     timeout: int = DEFAULT_TIMEOUT
+    _lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False, repr=False)
 
     @property
     def base_url(self) -> str:
@@ -27,12 +28,15 @@ class SkylightHyperspotApi:
     async def _get(self, params: str) -> str:
         url = f"{self.base_url}/scheduleSettings"
         try:
-            async with asyncio.timeout(self.timeout):
-                response = await self.session.get(url, params={"params": params})
-                text = await response.text()
-                response.raise_for_status()
-                return text
-        except (TimeoutError, ClientError) as err:
+            async with self._lock, asyncio.timeout(self.timeout):
+                async with self.session.get(
+                    url, params={"params": params}, allow_redirects=False
+                ) as response:
+                    response.raise_for_status()
+                    if response.status != 200:
+                        raise SkylightApiError(f"Unexpected HTTP status {response.status}")
+                    return await response.text()
+        except (TimeoutError, ClientError, UnicodeError) as err:
             raise SkylightApiError(str(err)) from err
 
     async def set_manual(self, cold: int, warm: int) -> str:
@@ -48,7 +52,11 @@ class SkylightHyperspotApi:
         return await self._get(AUTO_COMMAND)
 
     async def firmware(self) -> str:
-        return await self._get("n")
+        firmware = (await self._get("n")).strip()
+        # A captive portal / generic HTML response is not a lamp firmware reply.
+        if not firmware or firmware.lstrip().startswith("<"):
+            raise SkylightApiError("Invalid firmware response")
+        return firmware
 
     async def model(self) -> str:
         return await self._get("o")

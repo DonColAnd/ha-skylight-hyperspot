@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+from datetime import timedelta
+
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .api import SkylightApiError, SkylightHyperspotApi
-from .const import CONF_NAME, DOMAIN
+from .api import SkylightHyperspotApi
+from .const import CONF_NAME, DOMAIN, POLL_INTERVAL_SECONDS
+from .entity import SkylightEntity
+
+SCAN_INTERVAL = timedelta(seconds=POLL_INTERVAL_SECONDS)
 
 
 async def async_setup_entry(
@@ -15,13 +20,14 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     api: SkylightHyperspotApi = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([SkylightHyperspotAutoButton(api, entry)])
+    async_add_entities([SkylightHyperspotAutoButton(api, entry)], update_before_add=True)
 
 
-class SkylightHyperspotAutoButton(ButtonEntity):
+class SkylightHyperspotAutoButton(SkylightEntity, ButtonEntity):
     """Button to send the currently known auto/resume command."""
 
     _attr_has_entity_name = True
+    _attr_should_poll = True
     _attr_name = "Auto / Schedule"
 
     def __init__(
@@ -29,7 +35,7 @@ class SkylightHyperspotAutoButton(ButtonEntity):
         api: SkylightHyperspotApi,
         entry: ConfigEntry,
     ) -> None:
-        self.api = api
+        super().__init__(api)
         self.entry = entry
 
         name = entry.data[CONF_NAME]
@@ -42,14 +48,10 @@ class SkylightHyperspotAutoButton(ButtonEntity):
             "model": "Hyperspot",
         }
 
-        self._attr_available = True
-
     async def async_press(self) -> None:
-        try:
-            await self.api.auto()
-        except SkylightApiError:
-            self._attr_available = False
-        else:
-            self._attr_available = True
-
-        self.async_write_ha_state()
+        async with self._command_lock:
+            await self._async_command(
+                self.api.auto,
+                "Could not resume the Skylight Hyperspot schedule. Check the connection.",
+            )
+            self.async_write_ha_state()
