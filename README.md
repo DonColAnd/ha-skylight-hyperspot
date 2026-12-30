@@ -111,3 +111,14 @@ manual light commands are paused during live preview.
 
 For the unofficial, verified AQCT-3 protocol description, see
 [SKYLIGHT-AQCT3-API.txt](docs/SKYLIGHT-AQCT3-API.txt).
+
+### Accelerated day playback (Alpha 5)
+
+Use the timeline slider to inspect any time of day, or press Play for a
+30, 60 or 120-second full-day preview. The playhead follows the daily
+brightness and native cool/warm colour curve, including the overnight
+transition. Playback is graphical by default. With Live preview enabled,
+the physical lamp follows the interpolated values; stopping or reaching
+the end resumes Auto without modifying the stored schedule. Pause holds
+the currently previewed time (subject to the live-preview lease). Stop
+returns to point editing; the draft remains intact.

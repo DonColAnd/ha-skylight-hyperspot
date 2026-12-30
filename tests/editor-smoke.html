@@ -14,7 +14,7 @@
  }};
  const pause=()=>new Promise(r=>setTimeout(r,20)),awaitReady=async()=>{for(let i=0;i<100&&panel.busy;i++)await pause();};const assert=(ok,m)=>{if(!ok)throw Error(m);};
  await awaitReady();const root=panel.shadowRoot,q=id=>root.querySelector(id);assert(readCount===1&&writes===0,'Opening must be read only');
- assert(q('svg.chart').querySelectorAll('circle').length===4,'Initial chart points');
+ assert(q('svg.chart').querySelectorAll('circle[data-point]').length===4,'Initial chart points');
  q('[data-row="1"]').click();const range=q('#intensity');range.value=65;range.dispatchEvent(new Event('input',{bubbles:true}));assert(!q('#save').disabled,'Range edit enables saving');assert(writes===0,'Slider must not write');
  q('#save').click();assert(q('#confirm'),'Explicit confirmation missing');q('#cancel').click();assert(writes===0,'Cancel was not read only');
  q('#add').click();assert(panel.points.length===5&&writes===0,'Add creates draft only');q('#delete').click();assert(panel.points.length===4,'Remove point');
@@ -30,7 +30,20 @@
  svg.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId:1}));
  await new Promise(r=>setTimeout(r,420));assert(previewCalls.at(-1).join(',')==='70,170','Drag sends updated live brightness');
  q('#live').click();await awaitReady();assert(preview===null&&panel.points[1].intensity===70&&panel.points[1].colour===170&&writes===1&&!q('#save').disabled,'Stop restores Auto and retains draft');
+ const draft=JSON.stringify(panel.points),nCalls=previewCalls.length;
+ q('#play').click();await new Promise(r=>setTimeout(r,350));assert(panel.playing&&panel.playTime>0&&q('#playhead').getAttribute('visibility')==='visible','Graphical playhead advances');
+ assert(previewCalls.length===nCalls&&writes===1,'Graphical playback never writes lamp');
+ q('#play').click();const paused=panel.playTime;await new Promise(r=>setTimeout(r,200));assert(panel.playTime===paused,'Pause holds position');
+ const seek=q('#playtime');seek.value=36000;seek.dispatchEvent(new Event('input',{bubbles:true}));seek.dispatchEvent(new Event('change',{bubbles:true}));
+ assert(panel.playTime===36000&&q('#playreadout').textContent.includes('10:00')&&q('#playreadout').textContent.includes('35%'),'Scrub interpolates brightness');
+ assert(q('#intensity').disabled&&q('#save').disabled&&JSON.stringify(panel.points)===draft,'Playback leaves draft intact and blocks editing');
+ q('#live').click();await awaitReady();await new Promise(r=>setTimeout(r,420));assert(previewCalls.at(-1).join(',')==='35,105','Live playback follows scrubbed time and interpolated colour');
+ q('#playspeed').value=30;q('#playspeed').dispatchEvent(new Event('change',{bubbles:true}));assert(panel.playDuration===30,'Speed selection');
+ q('#play').click();await new Promise(r=>setTimeout(r,400));assert(panel.playTime>36000&&previewCalls.at(-1).join(',')!=='35,105','Live playback advances');
+ panel.playTime=86390;panel.playStamp=performance.now()-1000;await panel.tickPlayback();await awaitReady();assert(!panel.playing&&panel.playTime===86400&&preview===null,'End resumes Auto');
+ assert(JSON.stringify(panel.points)===draft&&writes===1,'Full play never persists draft');
+ q('#stopplay').click();await awaitReady();assert(!panel.timelineActive&&!q('#save').disabled,'Stop returns to point editing');
  assert(root.querySelector('.wrap').scrollWidth<=root.querySelector('.wrap').clientWidth+2,'Horizontal overflow');
- report.textContent='PASS: read, slider, cancel, add/remove, explicit save, backup, reload, live preview, layout; viewport '+innerWidth;report.style.display='none';document.body.dataset.result='PASS';document.body.dataset.viewport=String(innerWidth);
+ report.textContent='PASS: read, slider, cancel, add/remove, explicit save, backup, reload, live preview, timeline playback, layout; viewport '+innerWidth;report.style.display='none';document.body.dataset.result='PASS';document.body.dataset.viewport=String(innerWidth);
 })().catch(e=>{document.body.dataset.result='FAIL';document.getElementById('result').textContent='FAIL: '+e.message;console.error(e);});
 </script></body></html>
