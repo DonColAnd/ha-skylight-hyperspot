@@ -37,12 +37,21 @@
  const seek=q('#playtime');seek.value=36000;seek.dispatchEvent(new Event('input',{bubbles:true}));seek.dispatchEvent(new Event('change',{bubbles:true}));
  assert(panel.playTime===36000&&q('#playreadout').textContent.includes('10:00')&&q('#playreadout').textContent.includes('35%'),'Scrub interpolates brightness');
  assert(q('#intensity').disabled&&q('#save').disabled&&JSON.stringify(panel.points)===draft,'Playback leaves draft intact and blocks editing');
+ assert(q('#intensity').value==='35'&&q('#brightnessValue').textContent==='35%'&&q('#colour').value==='105'&&q('#colourValue').textContent==='105/200'&&q('#time').value==='10:00:00','Lower playback readouts follow interpolated time and values');
+ assert(q('#selectedHeading').textContent==='Aktuelle Wiedergabewerte'&&!q('#playValuesHint').hidden,'Readout labelled as playback');
+ const seekChart=q('svg.chart'),seekBounds=seekChart.getBoundingClientRect();seekChart.setPointerCapture=()=>{};
+ function seekEvent(type,h){return new PointerEvent(type,{bubbles:true,pointerId:2,button:0,clientX:seekBounds.left+(48+h/24*692)/760*seekBounds.width,clientY:seekBounds.top+50/230*seekBounds.height});}
+ q('#playhead').dispatchEvent(seekEvent('pointerdown',10));
+ seekChart.dispatchEvent(seekEvent('pointermove',11));seekChart.dispatchEvent(seekEvent('pointerup',11));
+ assert(panel.playTime===39600&&q('#time').value==='11:00:00'&&q('#brightnessValue').textContent==='53%','Drag playhead seeks directly');
+ const slider2=q('#playtime');slider2.value=36000;slider2.dispatchEvent(new Event('input',{bubbles:true}));slider2.dispatchEvent(new Event('change',{bubbles:true}));
+ assert([...q('#playspeed').options].some(o=>o.value==='600'),'Ten-minute playback option');
  q('#live').click();await awaitReady();await new Promise(r=>setTimeout(r,420));assert(previewCalls.at(-1).join(',')==='35,105','Live playback follows scrubbed time and interpolated colour');
  q('#playspeed').value=30;q('#playspeed').dispatchEvent(new Event('change',{bubbles:true}));assert(panel.playDuration===30,'Speed selection');
  q('#play').click();await new Promise(r=>setTimeout(r,400));assert(panel.playTime>36000&&previewCalls.at(-1).join(',')!=='35,105','Live playback advances');
- panel.playTime=86390;panel.playStamp=performance.now()-1000;await panel.tickPlayback();await awaitReady();assert(!panel.playing&&panel.playTime===86400&&preview===null,'End resumes Auto');
+ panel.playTime=86390;panel.playStamp=performance.now()-1000;await panel.tickPlayback();await awaitReady();assert(!panel.playing&&panel.playTime===86400&&preview===null,'End resumes Auto');assert(q('#time').value==='24:00:00'&&q('#intensity').value==='0','Correct midnight end readout');
  assert(JSON.stringify(panel.points)===draft&&writes===1,'Full play never persists draft');
- q('#stopplay').click();await awaitReady();assert(!panel.timelineActive&&!q('#save').disabled,'Stop returns to point editing');
+ q('#stopplay').click();await awaitReady();assert(!panel.timelineActive&&!q('#save').disabled,'Stop returns to point editing');assert(q('#intensity').value==='70'&&q('#colour').value==='170'&&q('#time').type==='time'&&q('#playValuesHint').hidden,'Point controls restored unchanged');
  assert(root.querySelector('.wrap').scrollWidth<=root.querySelector('.wrap').clientWidth+2,'Horizontal overflow');
  report.textContent='PASS: read, slider, cancel, add/remove, explicit save, backup, reload, live preview, timeline playback, layout; viewport '+innerWidth;report.style.display='none';document.body.dataset.result='PASS';document.body.dataset.viewport=String(innerWidth);
 })().catch(e=>{document.body.dataset.result='FAIL';document.getElementById('result').textContent='FAIL: '+e.message;console.error(e);});

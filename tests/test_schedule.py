@@ -240,5 +240,5 @@ async def test_real_panel_registration(hass, enable_custom_integrations):
     panel = hass.data[DATA_PANELS]["skylight-schedule"]
     assert panel.require_admin and panel.sidebar_title == "Skylight"
     url = panel.config["_panel_custom"]["module_url"]
-    assert url == "/skylight_hyperspot/schedule-editor.js?v=0.3.5-alpha.5"
+    assert url == "/skylight_hyperspot/schedule-editor.js?v=0.3.5-alpha.6"
     assert url in hass.data[DATA_EXTRA_MODULE_URL].urls

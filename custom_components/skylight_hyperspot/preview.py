@@ -15,7 +15,7 @@ from .schedule import FIRMWARE
 _LOGGER = logging.getLogger(__name__)
 LEASE_SECONDS = 20
 MIN_UPDATE_SECONDS = .3
-MAX_SESSION_SECONDS = 300
+MAX_SESSION_SECONDS = 900
 
 
 def channels(intensity: int, colour: int) -> tuple[int, int]:

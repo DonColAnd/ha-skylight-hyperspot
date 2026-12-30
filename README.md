@@ -104,7 +104,7 @@ you drag points or adjust sliders. It never saves the draft. Stop Live
 preview to return to the stored automatic programme, then use Review &
 save if desired. Changes are coalesced and rate-limited; if the browser
 disconnects, the integration attempts to resume Auto after 20 seconds
-and retries if unreachable. Sessions expire after five minutes. A local recovery marker also enables
+and retries if unreachable. Sessions expire after fifteen minutes. A local recovery marker also enables
 restoration after Home Assistant restarts. A physical lamp that cannot
 be reached cannot be restored until connectivity returns. Other HA
 manual light commands are paused during live preview.
@@ -115,10 +115,17 @@ For the unofficial, verified AQCT-3 protocol description, see
 ### Accelerated day playback (Alpha 5)
 
 Use the timeline slider to inspect any time of day, or press Play for a
-30, 60 or 120-second full-day preview. The playhead follows the daily
+30-second, 1, 2, 3, 5 or 10-minute full-day preview. The playhead follows the daily
 brightness and native cool/warm colour curve, including the overnight
 transition. Playback is graphical by default. With Live preview enabled,
 the physical lamp follows the interpolated values; stopping or reaching
 the end resumes Auto without modifying the stored schedule. Pause holds
 the currently previewed time (subject to the live-preview lease). Stop
 returns to point editing; the draft remains intact.
+
+Alpha 6: the lower time, brightness and colour controls become read-only
+playback indicators and follow the current playhead. Stopping restores
+the previously selected point and its original draft values.
+
+The dashed playhead and its marker can also be dragged directly on the
+chart, or clicked elsewhere on the chart during playback to seek.

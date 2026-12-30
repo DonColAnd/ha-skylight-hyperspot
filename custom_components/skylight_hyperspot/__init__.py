@@ -26,7 +26,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             StaticPathConfig(path, str(Path(__file__).parent / "schedule-editor.js"), False)
         ])
         if DATA_EXTRA_MODULE_URL in hass.data:
-            url = path + "?v=0.3.5-alpha.5"
+            url = path + "?v=0.3.5-alpha.6"
             add_extra_js_url(hass, url)
             await async_register_panel(
                 hass, frontend_url_path="skylight-schedule",
