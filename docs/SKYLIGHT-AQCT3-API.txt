@@ -1,0 +1,87 @@
+SKYLIGHT AQCT-3 local HTTP API — interoperability notes
+=====================================================
+Tested controller firmware: 1.6.5.U.0. Other firmware/models are not
+verified. This is an unofficial protocol description, not a vendor API.
+All examples are synthetic; no private IP, MAC, SSID or owner schedule.
+Use only against your own lamp. These commands are local and unencrypted.
+The integration does not expose the lamp's HTTP endpoint externally.
+
+Endpoint: http://<LAMP-IP>/scheduleSettings
+GET parameters: params=<command> or ctrl=<query>, as listed below.
+Do not log raw g7 status; it contains private device/network information.
+
+Read-only queries
+-----------------
+params=n       Firmware string.
+params=o       Model information.
+ctrl=g7        Current status, tab-separated; includes actual cold/warm PWM
+               and auto/manual mode. For the verified 22/24-field layouts,
+               trim final tab/newlines, then mode, marker, scale, cold PWM,
+               warm PWM are fields[-16:-11]. Model field 1 is hex UTF-16LE
+               AQCT-3; field 2 is a 12-hex-digit device ID. Mode 1=Auto,
+               0=manual. PWM 0=off; nonzero normalized (PWM-22)/978,
+               clamped 0..1. Valid PWM range 0..1000. Unknown layouts
+               are deliberately rejected.
+ctrl=g31       Editable native schedule; h;m;s;colour;intensity rows
+               joined by colons. A trailing colon is optional.
+ctrl=gs1       Second editable plan readback; must match g31.
+ctrl=ga        Compiled schedule CRC32, 8 uppercase hex digits.
+ctrl=gc        Editable schedule CRC32, 8 uppercase hex digits.
+
+Temporary manual control
+------------------------
+params=h_2_<cold>_<warm>:   Set two manual channels, integers 0..10000.
+params=h_2_0_0:             Both channels off (manual mode).
+params=a                    Resume native automatic schedule.
+                            Observed response: Lamp is turned on.
+For colour index c=0..200 and intensity i=0..100:
+  cold = i * min(100, 200-c)
+  warm = i * min(100, c)
+c=0 cold only; c=100 both; c=200 warm only.
+Example: i=60,c=150 -> h_2_3000_6000:
+The channel values are not Kelvin. Verify output and mode via g7.
+Manual mode does NOT rewrite the native editable schedule.
+The editor live preview only uses these temporary manual commands, then
+resumes Auto; it does not transmit a draft schedule.
+
+Native programme upload (writes schedule — only with explicit Save)
+--------------------------------------------------------------------
+Two representations:
+  g_<h;m;s;colour;intensity:...>   Editable (2..10 ordered real points).
+  7_<count>_<control;h;m;s;intensity;intensity;cold%;warm%;>...:
+                                 Compiled native curve.
+Example editable synthetic data:
+  g_8;0;0;40;0:12;0;0;160;80:18;0;0;40;0
+Times at least 60 seconds apart; real points 00:00:30..23:59:57.
+Include implicit 00:00:01 and 23:59:58 points interpolated across midnight.
+Insert interpolated points when colour crosses 100. Cold% and warm%
+are min(100,200-c) and min(100,c). Compile control=3 per row except
+last=18. Transmit four float values with three decimal places.
+Compiled CRC32 over concatenated little-endian records:
+  struct.pack('<BBBffffB', second, minute, hour, intensity, intensity,
+              cold_percent, warm_percent, control)
+Use IEEE/zlib CRC32; use the floats rounded to the transmitted precision.
+Editable CRC32 over ASCII editable rows without prefix or trailing colon.
+
+Verified save sequence (0.6s pauses between write/read stages):
+  1. Read firmware/status and both editable plans; save local backup.
+  2. params=7_... -> Schedule has been created and started.
+  3. params=g_... -> Schedule copying to string in progress.
+  4. ctrl=ga and gc must match calculated CRCs; g31 and gs1 must match draft.
+  5. params=r -> Start new schedule in progress.
+  6. params=a -> Lamp is turned on.
+  7. Verify both plans twice, Auto mode and both CRCs. On failure,
+     perform at most one checked rollback using the original plan.
+Literal semicolons and colons in native upload URL were required in the
+verified implementation. Do not retry unvalidated write commands or
+upload blindly. Send only to the intended local controller.
+
+Evidence / limitations
+----------------------
+Observed readback and replay of an unchanged native schedule on actual
+AQCT-3 firmware 1.6.5.U.0; compiler reproduces the observed compiled/raw
+commands and CRCs. Changed curves and temporary preview use the known
+commands and automated tests; hardware validation of every combination
+is not claimed. A network or power outage may temporarily prevent Auto
+restoration; after reconnect verify lamp status. No proprietary app code
+is included; documentation is based on observed wire behavior.

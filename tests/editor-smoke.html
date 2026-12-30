@@ -2,11 +2,14 @@
 (async()=>{
  const report=document.getElementById('result'),panel=document.getElementById('panel');
  const original=[{time:'08:00:00',colour:40,intensity:0},{time:'12:00:00',colour:120,intensity:80},{time:'17:00:00',colour:60,intensity:70},{time:'20:00:00',colour:30,intensity:0}];
- let saved=structuredClone(original),writes=0,readCount=0,rev='a'.repeat(64),mockBackup=null;
+ let saved=structuredClone(original),writes=0,readCount=0,rev='a'.repeat(64),mockBackup=null,preview=null,previewCalls=[];
  panel.hass={language:'de',callWS:async msg=>{
  if(msg.type.endsWith('schedule_entries'))return [{entry_id:'one',name:'Aquarium'}];
  if(msg.type.endsWith('schedule_read')){readCount++;return {points:structuredClone(saved),revision:rev,mode:'schedule',firmware:'1.6.5.U.0'};}
  if(msg.type.endsWith('schedule_backup'))return mockBackup;
+ if(msg.type.endsWith('preview_begin')){if(preview)throw Error('already active');preview='token';return {token:preview};}
+ if(msg.type.endsWith('preview_update')){if(msg.token!==preview)throw Error('bad session');previewCalls.push([msg.intensity,msg.colour]);return {active:true};}
+ if(msg.type.endsWith('preview_end')){if(msg.token!==preview)throw Error('bad session');preview=null;return {active:false};}
  if(msg.type.endsWith('schedule_save')){if(msg.revision!==rev)throw Error('Stale plan');mockBackup={points:structuredClone(saved)};writes++;saved=structuredClone(msg.points);rev='b'.repeat(64);return {points:structuredClone(saved),revision:rev,mode:'schedule',firmware:'1.6.5.U.0'};}throw Error(msg.type);
  }};
  const pause=()=>new Promise(r=>setTimeout(r,20)),awaitReady=async()=>{for(let i=0;i<100&&panel.busy;i++)await pause();};const assert=(ok,m)=>{if(!ok)throw Error(m);};
@@ -18,7 +21,16 @@
  q('#save').click();q('#confirm').click();await awaitReady();assert(writes===1&&saved[1].intensity===65,'Save verification');assert(q('#save').disabled,'Saved plan no longer dirty');
  q('#backup').click();await awaitReady();assert(panel.points[1].intensity===80&&writes===1,'Backup as draft only');
  window.confirm=()=>true;q('#reload').click();await awaitReady();assert(panel.points[1].intensity===65&&writes===1,'Reload discards draft without writes');
+ q('#live').click();await awaitReady();await new Promise(r=>setTimeout(r,400));assert(preview==='token'&&previewCalls.length===1,'Live started');
+ q('[data-row="1"]').click();const liveRange=q('#intensity');liveRange.value=43;liveRange.dispatchEvent(new Event('input',{bubbles:true}));const colour=q('#colour');colour.value=170;colour.dispatchEvent(new Event('input',{bubbles:true}));await new Promise(r=>setTimeout(r,420));assert(previewCalls.at(-1).join(',')==='43,170','Actual preview values');assert(q('#save').disabled&&q('#entry').disabled&&writes===1,'No saved changes during preview');
+ const svg=q('svg.chart'),bounds=svg.getBoundingClientRect();svg.setPointerCapture=()=>{};
+ const px=bounds.left+(48+12/24*692)/760*bounds.width,py=bounds.top+(18+(100-43)*1.72)/230*bounds.height;
+ q('[data-point="1"]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerId:1,clientX:px,clientY:py}));
+ svg.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerId:1,clientX:px,clientY:bounds.top+(18+30*1.72)/230*bounds.height}));
+ svg.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId:1}));
+ await new Promise(r=>setTimeout(r,420));assert(previewCalls.at(-1).join(',')==='70,170','Drag sends updated live brightness');
+ q('#live').click();await awaitReady();assert(preview===null&&panel.points[1].intensity===70&&panel.points[1].colour===170&&writes===1&&!q('#save').disabled,'Stop restores Auto and retains draft');
  assert(root.querySelector('.wrap').scrollWidth<=root.querySelector('.wrap').clientWidth+2,'Horizontal overflow');
- report.textContent='PASS: read, slider, cancel, add/remove, explicit save, backup, reload, layout; viewport '+innerWidth;report.style.display='none';document.body.dataset.result='PASS';document.body.dataset.viewport=String(innerWidth);
+ report.textContent='PASS: read, slider, cancel, add/remove, explicit save, backup, reload, live preview, layout; viewport '+innerWidth;report.style.display='none';document.body.dataset.result='PASS';document.body.dataset.viewport=String(innerWidth);
 })().catch(e=>{document.body.dataset.result='FAIL';document.getElementById('result').textContent='FAIL: '+e.message;console.error(e);});
 </script></body></html>

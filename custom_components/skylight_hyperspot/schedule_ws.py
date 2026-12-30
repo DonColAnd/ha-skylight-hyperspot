@@ -109,6 +109,8 @@ async def save_plan(hass, entry_id, expected, rows):
     compile_schedule(points)  # Reject invalid transitions before any device writes.
     api = get_api(hass, entry_id)
     async with api.command_lock:
+        if getattr(api, "preview", None) is not None and api.preview.token is not None:
+            raise ValueError("Stop live preview before saving.")
         old, status = await read_plan(api)
         if revision(old) != expected:
             raise ValueError("Schedule changed since loading. Reload before saving.")
@@ -205,6 +207,8 @@ async def resume(hass, connection, msg):
     try:
         api = get_api(hass, msg["entry_id"])
         async with api.command_lock:
+            if getattr(api, "preview", None) is not None and api.preview.token is not None:
+                await api.preview.finish()
             points, status = await read_plan(api)
             if not status.schedule:
                 if (await api.auto()).strip() != "Lamp is turned on.":
@@ -219,6 +223,51 @@ async def resume(hass, connection, msg):
         connection.send_error(msg["id"], "schedule_resume_failed", str(err))
 
 
+@websocket_api.websocket_command({"type": DOMAIN + "/preview_begin", vol.Required("entry_id"): str,
+                                vol.Required("revision"): str})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def preview_begin(hass, connection, msg):
+    try:
+        api = get_api(hass, msg["entry_id"])
+        async with api.command_lock:
+            points, status = await read_plan(api)
+            token = await api.preview.begin(status, msg["revision"], revision(points))
+        connection.send_result(msg["id"], {"token": token})
+    except (ValueError, SkylightApiError, OSError, TimeoutError) as err:
+        connection.send_error(msg["id"], "preview_failed", str(err))
+
+
+@websocket_api.websocket_command({"type": DOMAIN + "/preview_update", vol.Required("entry_id"): str,
+                                vol.Required("token"): str, vol.Required("intensity"): int,
+                                vol.Required("colour"): int})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def preview_update(hass, connection, msg):
+    try:
+        api = get_api(hass, msg["entry_id"])
+        async with api.command_lock:
+            result = await api.preview.update(msg["token"], msg["intensity"], msg["colour"])
+        connection.send_result(msg["id"], result)
+    except (ValueError, SkylightApiError, OSError, TimeoutError) as err:
+        connection.send_error(msg["id"], "preview_failed", str(err))
+
+
+@websocket_api.websocket_command({"type": DOMAIN + "/preview_end", vol.Required("entry_id"): str,
+                                vol.Required("token"): str})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def preview_end(hass, connection, msg):
+    try:
+        api = get_api(hass, msg["entry_id"])
+        async with api.command_lock:
+            api.preview.check(msg["token"])
+            await api.preview.finish()
+        connection.send_result(msg["id"], {"active": False})
+    except (ValueError, SkylightApiError, OSError, TimeoutError) as err:
+        connection.send_error(msg["id"], "preview_failed", str(err))
+
+
 def register(hass):
-    for handler in (entries, read, backup, save, resume):
+    for handler in (entries, read, backup, save, resume, preview_begin, preview_update, preview_end):
         websocket_api.async_register_command(hass, handler)

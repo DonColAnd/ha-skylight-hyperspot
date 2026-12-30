@@ -34,6 +34,8 @@ class SkylightEntity(Entity):
         self, command: Callable[[], Awaitable[str]], error_message: str
     ) -> None:
         """Execute a command while the caller owns the entity lock."""
+        if self.api.preview is not None and self.api.preview.token is not None:
+            raise HomeAssistantError("Stop the Skylight live preview before using manual controls.")
         try:
             await command()
         except SkylightApiError as err:

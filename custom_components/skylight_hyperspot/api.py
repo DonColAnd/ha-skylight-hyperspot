@@ -71,6 +71,7 @@ class SkylightHyperspotApi:
     timeout: int = DEFAULT_TIMEOUT
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False, repr=False)
     command_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False, repr=False)
+    preview: object | None = field(default=None, init=False, repr=False)
     on_schedule: Callable[[], Awaitable[None]] | None = field(default=None, init=False, repr=False)
 
     @property

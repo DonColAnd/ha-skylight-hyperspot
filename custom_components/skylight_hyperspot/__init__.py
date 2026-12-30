@@ -26,7 +26,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             StaticPathConfig(path, str(Path(__file__).parent / "schedule-editor.js"), False)
         ])
         if DATA_EXTRA_MODULE_URL in hass.data:
-            url = path + "?v=0.3.5-alpha.3"
+            url = path + "?v=0.3.5-alpha.4"
             add_extra_js_url(hass, url)
             await async_register_panel(
                 hass, frontend_url_path="skylight-schedule",
@@ -42,6 +42,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     session = async_get_clientsession(hass)
     api = SkylightHyperspotApi(entry.data[CONF_HOST], session)
 
+    from .preview import Preview
+    api.preview = Preview(hass, entry.entry_id, api)
+    await api.preview.recover()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = api
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
@@ -51,5 +54,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        hass.data[DOMAIN].pop(entry.entry_id, None)
+        api = hass.data[DOMAIN].pop(entry.entry_id, None)
+        if api is not None and api.preview is not None:
+            await api.preview.close()
     return unload_ok

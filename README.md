@@ -95,3 +95,19 @@ Both entities periodically check reachability (every 60 seconds); the button use
 ## Disclaimer
 
 This project is not affiliated with Skylight.
+
+### Live preview (Alpha 4)
+
+The optional **Live preview** toggle temporarily applies the selected
+schedule point's brightness and cool/warm mix to the actual lamp while
+you drag points or adjust sliders. It never saves the draft. Stop Live
+preview to return to the stored automatic programme, then use Review &
+save if desired. Changes are coalesced and rate-limited; if the browser
+disconnects, the integration attempts to resume Auto after 20 seconds
+and retries if unreachable. Sessions expire after five minutes. A local recovery marker also enables
+restoration after Home Assistant restarts. A physical lamp that cannot
+be reached cannot be restored until connectivity returns. Other HA
+manual light commands are paused during live preview.
+
+For the unofficial, verified AQCT-3 protocol description, see
+[SKYLIGHT-AQCT3-API.txt](docs/SKYLIGHT-AQCT3-API.txt).
