@@ -1,6 +1,9 @@
 {
   "domain": "skylight_hyperspot",
   "name": "Skylight Hyperspot",
+  "after_dependencies": [
+    "frontend"
+  ],
   "codeowners": [
     "@DonColAnd"
   ],
@@ -11,5 +14,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/DonColAnd/ha-skylight-hyperspot/issues",
   "requirements": [],
-  "version": "0.3.5-alpha.2"
+  "version": "0.3.5-alpha.3"
 }

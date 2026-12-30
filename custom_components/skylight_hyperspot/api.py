@@ -4,6 +4,8 @@ import asyncio
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from urllib.parse import quote
+from yarl import URL
 
 from aiohttp import ClientError, ClientSession
 
@@ -114,3 +116,18 @@ class SkylightHyperspotApi:
     async def status(self) -> LampStatus | None:
         """Read actual AQCT-3 outputs via the observed read-only g7 query."""
         return parse_status(await self._get("g7", key="ctrl"))
+
+    async def schedule_command(self, command: str) -> str:
+        """Use the verified legacy wire format; this path can change the lamp."""
+        if not re.fullmatch(r"(?:7_[0-9;:_.]+|g_[0-9;:]+|r)", command):
+            raise SkylightApiError("Invalid native schedule command")
+        url = URL(f"{self.base_url}/scheduleSettings?params={quote(command, safe=';:_')}", encoded=True)
+        try:
+            async with self._lock, asyncio.timeout(self.timeout):
+                async with self.session.get(url, allow_redirects=False) as response:
+                    response.raise_for_status()
+                    if response.status != 200:
+                        raise SkylightApiError("Unexpected schedule HTTP status")
+                    return await response.text()
+        except (TimeoutError, ClientError, UnicodeError) as err:
+            raise SkylightApiError("Schedule communication failed") from err

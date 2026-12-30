@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -9,6 +11,30 @@ from .api import SkylightHyperspotApi
 from .const import CONF_HOST, DOMAIN
 
 PLATFORMS: list[Platform] = [Platform.LIGHT, Platform.BUTTON]
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Register local admin-only editor API and panel once."""
+    from .schedule_ws import register
+    register(hass)
+    if getattr(hass, "http", None) is not None:
+        from homeassistant.components.http import StaticPathConfig
+        from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, add_extra_js_url
+        from homeassistant.components.panel_custom import async_register_panel
+        path = "/skylight_hyperspot/schedule-editor.js"
+        await hass.http.async_register_static_paths([
+            StaticPathConfig(path, str(Path(__file__).parent / "schedule-editor.js"), False)
+        ])
+        if DATA_EXTRA_MODULE_URL in hass.data:
+            url = path + "?v=0.3.5-alpha.3"
+            add_extra_js_url(hass, url)
+            await async_register_panel(
+                hass, frontend_url_path="skylight-schedule",
+                webcomponent_name="skylight-schedule-panel",
+                sidebar_title="Skylight", sidebar_icon="mdi:weather-sunset",
+                module_url=url, require_admin=True,
+            )
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

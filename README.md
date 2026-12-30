@@ -12,6 +12,7 @@ Custom Home Assistant integration for Skylight Hyperspot aquarium lights.
 - Brightness control
 - Color temperature / warm-white / cold-white mixing
 - Auto mode button with live AQCT-3 state synchronization
+- Experimental native daily schedule editor (AQCT-3, verified firmware 1.6.5.U.0)
 - No cloud required
 
 ## Notes
@@ -39,7 +40,7 @@ Known behavior:
 - May not instantly apply the current schedule state
 - Behavior may differ between firmware versions and Skylight models
 
-The lamp retains and executes its own saved schedule. On the tested AQCT-3, Home Assistant reads the resulting output immediately after resuming the schedule and then every 60 seconds. It never rewrites the saved schedule.
+The lamp retains and executes its own saved schedule. On the tested AQCT-3, Home Assistant reads the resulting output immediately after resuming the schedule and then every 60 seconds. Resuming Auto never rewrites the saved schedule. Only an explicit save in the new editor can change the stored plan.
 
 ## Installation
 
@@ -63,6 +64,23 @@ If the integration is not listed yet, add the custom repository as a fallback:
 5. The device exposes two entities:
    - **Light**: on/off, brightness and warm/cold color temperature (2700–6500 K).
    - **Auto / Schedule** button: resumes the lamp's built-in schedule (experimental).
+
+### Native schedule editor (v0.3.5-alpha.3)
+
+Open **Skylight** in the Home Assistant sidebar (administrator only). It is registered by the integration automatically after restarting HA; refresh your browser if it still has the old frontend. Alternatively, add the **Skylight Schedule Editor** card to an existing dashboard using the card picker, or use this YAML:
+
+```yaml
+type: custom:skylight-schedule-card
+```
+
+1. Select the configured lamp. The editor imports the actual native daily programme, including time, intensity and colour mix. Opening the editor, refreshing, selecting or dragging a point never writes to the lamp.
+2. Edit the daily curve by dragging its points, or select a point and use its time field and sliders. Add or remove points (2–10, at least one minute apart). Intensity ranges from 0 to 100%; native colour mix ranges from 0 (cool only), through 100 (both channels), to 200 (warm only). The coloured curve previews the mix, brightness and midnight transition. The lamp's actual output depends on its calibration.
+3. Resume **Auto / Schedule** with the editor button or the existing HA entity if the lamp is in manual mode. Click **Review & save**, then **Apply to lamp**. This explicit action sends the native schedule. The lamp continues independently if HA is offline.
+4. **Load backup as draft** brings back the previous stored programme. Review and apply it if desired; opening the backup never changes the device.
+
+The editor currently enables saving only on the AQCT-3 running firmware `1.6.5.U.0`, the hardware/firmware combination verified with a native round trip. Other firmware/model combinations remain on the existing light and Auto button. This is an experimental alpha; we verified identical native schedule replay on physical hardware and tested edited curves using a simulated lamp and the real HA API. New time/colour combinations have not yet been exhaustively verified on hardware.
+
+Safety: a fresh read of both native schedule endpoints and revision check prevent overwriting stale data; a per-lamp, readback-verified backup is persisted in HA before transmitting. The upload is serialized with manual light commands, uses native boundary/crossover samples, requires both controller CRCs to match before committing, and verifies all points and automatic mode after saving. A failed transfer attempts one verified restoration of the previous schedule; if the controller cannot be reached or restoration is uncertain, it reports failure and retains the backup. Do not edit the lamp simultaneously in SL Control. Loading a dashboard, startup, polling or switching views never sends a schedule. Saving may briefly start the updated light curve. No external service receives the plan.
 
 ### State and connection recovery
 

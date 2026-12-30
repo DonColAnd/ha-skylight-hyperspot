@@ -1,0 +1,24 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Skylight editor smoke test</title><style>body{margin:0;background:#111b23;--primary-text-color:#edf6fb;--card-background-color:#17242c;--secondary-text-color:#a6b6bf;--primary-color:#5acac0;font-family:system-ui}</style></head><body><pre id="result">RUNNING</pre><skylight-schedule-panel id="panel"></skylight-schedule-panel><script src="../custom_components/skylight_hyperspot/schedule-editor.js"></script><script>
+(async()=>{
+ const report=document.getElementById('result'),panel=document.getElementById('panel');
+ const original=[{time:'08:00:00',colour:40,intensity:0},{time:'12:00:00',colour:120,intensity:80},{time:'17:00:00',colour:60,intensity:70},{time:'20:00:00',colour:30,intensity:0}];
+ let saved=structuredClone(original),writes=0,readCount=0,rev='a'.repeat(64),mockBackup=null;
+ panel.hass={language:'de',callWS:async msg=>{
+ if(msg.type.endsWith('schedule_entries'))return [{entry_id:'one',name:'Aquarium'}];
+ if(msg.type.endsWith('schedule_read')){readCount++;return {points:structuredClone(saved),revision:rev,mode:'schedule',firmware:'1.6.5.U.0'};}
+ if(msg.type.endsWith('schedule_backup'))return mockBackup;
+ if(msg.type.endsWith('schedule_save')){if(msg.revision!==rev)throw Error('Stale plan');mockBackup={points:structuredClone(saved)};writes++;saved=structuredClone(msg.points);rev='b'.repeat(64);return {points:structuredClone(saved),revision:rev,mode:'schedule',firmware:'1.6.5.U.0'};}throw Error(msg.type);
+ }};
+ const pause=()=>new Promise(r=>setTimeout(r,20)),awaitReady=async()=>{for(let i=0;i<100&&panel.busy;i++)await pause();};const assert=(ok,m)=>{if(!ok)throw Error(m);};
+ await awaitReady();const root=panel.shadowRoot,q=id=>root.querySelector(id);assert(readCount===1&&writes===0,'Opening must be read only');
+ assert(q('svg.chart').querySelectorAll('circle').length===4,'Initial chart points');
+ q('[data-row="1"]').click();const range=q('#intensity');range.value=65;range.dispatchEvent(new Event('input',{bubbles:true}));assert(!q('#save').disabled,'Range edit enables saving');assert(writes===0,'Slider must not write');
+ q('#save').click();assert(q('#confirm'),'Explicit confirmation missing');q('#cancel').click();assert(writes===0,'Cancel was not read only');
+ q('#add').click();assert(panel.points.length===5&&writes===0,'Add creates draft only');q('#delete').click();assert(panel.points.length===4,'Remove point');
+ q('#save').click();q('#confirm').click();await awaitReady();assert(writes===1&&saved[1].intensity===65,'Save verification');assert(q('#save').disabled,'Saved plan no longer dirty');
+ q('#backup').click();await awaitReady();assert(panel.points[1].intensity===80&&writes===1,'Backup as draft only');
+ window.confirm=()=>true;q('#reload').click();await awaitReady();assert(panel.points[1].intensity===65&&writes===1,'Reload discards draft without writes');
+ assert(root.querySelector('.wrap').scrollWidth<=root.querySelector('.wrap').clientWidth+2,'Horizontal overflow');
+ report.textContent='PASS: read, slider, cancel, add/remove, explicit save, backup, reload, layout; viewport '+innerWidth;report.style.display='none';document.body.dataset.result='PASS';document.body.dataset.viewport=String(innerWidth);
+})().catch(e=>{document.body.dataset.result='FAIL';document.getElementById('result').textContent='FAIL: '+e.message;console.error(e);});
+</script></body></html>
