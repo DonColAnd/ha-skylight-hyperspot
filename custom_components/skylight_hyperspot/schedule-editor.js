@@ -130,7 +130,7 @@ class SkylightSchedulePanel extends HTMLElement {
  async ws(type,data={}){return this._hass.callWS({type:`${DOMAIN}/${type}`,...data});}
  async initialize(){
   this._initialized=true;this.busy=true;this.render();
-  try{this.entries=await this.ws('schedule_entries');this.entry=this.entries.find(e=>e.entry_id===this._config?.entry_id)?.entry_id||this.entries[0]?.entry_id;if(this.entry)await this.read(false);}
+  try{this.entries=await this.ws('schedule_entries');this.entry=this.entries.find(e=>e.entry_id===(this._config?.entry_id||(this.tagName==='SKYLIGHT-SCHEDULE-PANEL'?new URLSearchParams(location.search).get('entry_id'):null)))?.entry_id||this.entries[0]?.entry_id;if(this.entry)await this.read(false);}
   catch(e){this.notice=e?.message||this.t.unsupported;this.bad=true;}
   finally{this.busy=false;this.render();}
  }
@@ -263,3 +263,145 @@ if(!customElements.get('skylight-schedule-panel'))customElements.define('skyligh
 if(!customElements.get('skylight-schedule-card'))customElements.define('skylight-schedule-card',SkylightScheduleCard);
 window.customCards=window.customCards||[];
 if(!window.customCards.some(c=>c.type==='skylight-schedule-card'))window.customCards.push({type:'skylight-schedule-card',name:'Skylight Schedule Editor',description:'Edit the native lamp schedule (AQCT-3 experimental).'});
+
+/* Compact dashboard card: native HA controls, opt-in expansion of the plan. */
+const cockpitText={
+ de:{title:'Skylight',light:'Licht',on:'An',off:'Aus',unknown:'Nicht verfügbar',modeAuto:'Automatik',modeManual:'Manuell',colour:'Lichtfarbe',cold:'Kalt',warm:'Warm',schedule:'Tagesverlauf',now:'Jetzt',next:'Nächster Punkt',edit:'Zeitplan öffnen',resume:'Automatik aktivieren',refresh:'Aktualisieren',noPlan:'Kein Zeitplan verfügbar',loading:'Zeitplan wird geladen…',noLamp:'Keine Skylight-Lampe gefunden. Wähle eine Lampe im Karteneditor.',admin:'Zeitplan nur für Administratoren verfügbar.',settings:'Lampe',label:'Name (optional)',autoSelect:'Automatisch · erste Lampe',expand:'Tagesverlauf standardmäßig aufklappen',more:'Lichtdetails',assumed:'Geschätzter Zustand',unavailable:'Keine Verbindung zur Lampe',readOnly:'Zeitplanvorschau · keine Änderungen',error:'Befehl fehlgeschlagen'},
+ en:{title:'Skylight',light:'Light',on:'On',off:'Off',unknown:'Unavailable',modeAuto:'Automatic',modeManual:'Manual',colour:'Light colour',cold:'Cool',warm:'Warm',schedule:'Daily schedule',now:'Now',next:'Next point',edit:'Open schedule editor',resume:'Resume Auto',refresh:'Refresh',noPlan:'No schedule available',loading:'Reading schedule…',noLamp:'No Skylight lamp found. Select a lamp in the card editor.',admin:'Schedule only available to administrators.',settings:'Lamp',label:'Name (optional)',autoSelect:'Automatic · first lamp',expand:'Expand schedule by default',more:'Light details',assumed:'Assumed state',unavailable:'Cannot reach lamp',readOnly:'Schedule preview · read only',error:'Command failed'}
+};
+function localSeconds(hass,d=new Date()){
+ try{
+  const parts=new Intl.DateTimeFormat('en-GB',{timeZone:hass?.config?.time_zone,hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(d);
+  const map=Object.fromEntries(parts.map(p=>[p.type,p.value]));
+  return +map.hour*3600 + +map.minute*60 + +map.second;
+ }catch{return d.getHours()*3600+d.getMinutes()*60+d.getSeconds();}
+}
+class SkylightHyperspotCard extends HTMLElement{
+ constructor(){super();this.attachShadow({mode:'open'});this.cfg={};this.entries=[];this.open=false;this.plan=null;this.entry=null;this.error='';this.loading=false;this.pending=false;this._initialized=false;this._seq=0;this._timer=null;this._lastSignature='';}
+ static getStubConfig(){return {type:'custom:skylight-hyperspot-card'};}
+ static getConfigElement(){return document.createElement('skylight-hyperspot-card-editor');}
+ getCardSize(){return this.open?6:3;}
+ get t(){return cockpitText[this._hass?.language?.startsWith('de')?'de':'en'];}
+ get entityId(){return this.cfg.light_entity||this.entry?.light_entity;}
+ get autoId(){return this.cfg.auto_entity||this.entry?.auto_entity;}
+ get state(){return this._hass?.states?.[this.entityId];}
+ get available(){return ['on','off'].includes(this.state?.state);}
+ setConfig(config){
+  const next={...config},changed=next.entry_id!==this.cfg.entry_id||next.light_entity!==this.cfg.light_entity||next.auto_entity!==this.cfg.auto_entity;
+  this.cfg=next;this.open=!!next.expanded;
+  if(changed){this._seq++;this.entry=null;this.plan=null;this._initialized=false;this.loading=false;this._lastRead=0;}
+  if(this.isConnected&&this._hass&&!this._initialized)this.initialize();else this.render();
+ }
+ set hass(hass){
+  this._hass=hass;
+  if(!this.isConnected)return;
+  if(!this._initialized){this.initialize();return;}
+  const s=this.state;const sig=JSON.stringify([s?.state,s?.attributes?.brightness,s?.attributes?.color_temp_kelvin,s?.attributes?.operating_mode,s?.attributes?.state_source,s?.attributes?.friendly_name,hass.language]);
+  if(sig!==this._lastSignature){this._lastSignature=sig;if(!this._editing)this.render();}
+ }
+ connectedCallback(){if(this._hass&&!this._initialized)this.initialize();else this.render();this._timer=setInterval(()=>{if(this.open&&!this._editing){this.render();this.readPlan();}},60000);}
+ disconnectedCallback(){clearInterval(this._timer);this._timer=null;this._seq++;this._initialized=false;}
+ async initialize(){
+  this._initialized=true;const seq=++this._seq;
+  try{
+   this.entries=await this._hass.callWS({type:DOMAIN+'/schedule_entries'});
+   if(seq!==this._seq)return;
+   this.entry=this.entries.find(e=>e.entry_id===this.cfg.entry_id)||(!this.cfg.entry_id?this.entries.find(e=>e.light_entity===this.cfg.light_entity)||this.entries[0]:null);
+   this.error=this.entityId?'':this.t.noLamp;
+  }catch(e){if(seq!==this._seq)return;this.error=this.entityId?this.t.admin:this.t.noLamp;}
+  this.render();if(this.open)this.readPlan();
+ }
+ async readPlan(force=false){
+  if(!this.entry||!this.open||this.loading||!this.isConnected)return;
+  if(!force&&this._lastRead&&Date.now()-this._lastRead<55000)return;
+  this.loading=true;this._lastRead=Date.now();const seq=this._seq;
+  if(!this.plan)this.render();
+  try{
+   const plan=await this._hass.callWS({type:DOMAIN+'/schedule_read',entry_id:this.entry.entry_id});
+   if(seq===this._seq){this.plan=valid(plan.points)?plan.points:null;this.planError='';}
+  }catch(e){if(seq===this._seq){this.plan=null;this.planError=e?.message||this.t.noPlan;}}
+  finally{if(seq===this._seq){this.loading=false;if(this.isConnected&&!this._editing)this.render();}}
+ }
+ async command(domain,service,data){
+  if(this.pending)return;this.pending=true;this.error='';this.render();
+  try{await this._hass.callService(domain,service,data);}
+  catch(e){this.error=e?.message||this.t.error;}
+  finally{this.pending=false;this.render();}
+ }
+ more(){if(this.entityId)this.dispatchEvent(new CustomEvent('hass-more-info',{detail:{entityId:this.entityId},bubbles:true,composed:true}));}
+ chart(){
+  const p=chartPoints(this.plan||[]);if(!p.length)return '';
+  const x=t=>18+t/86400*284,y=i=>12+(100-i)*.8,now=localSeconds(this._hass),current=sampleDay(this.plan,now);
+  const line=p.map(v=>x(v.t)+','+y(v.intensity)).join(' ');
+  const next=this.plan.find(v=>seconds(v.time)>now)||this.plan[0];
+  return `<svg viewBox="0 0 320 116" class="mini-chart" role="img" aria-label="${this.t.schedule}">
+   <defs><linearGradient id="schedule-gradient" x1="0%" x2="100%"><stop offset="0%" stop-color="#83b9ff"/>${p.map(v=>`<stop offset="${v.t/86400*100}%" stop-color="${mixColor(v.colour)}"/>`).join('')}</linearGradient></defs>
+   ${[0,50,100].map(n=>`<line x1="18" x2="302" y1="${y(n)}" y2="${y(n)}" class="grid"/>`).join('')}
+   <polygon points="18,92 ${line} 302,92" fill="url(#schedule-gradient)" opacity=".18"/><polyline points="${line}" stroke="url(#schedule-gradient)" stroke-width="2.5" fill="none" stroke-linejoin="round"/>
+   <line x1="${x(now)}" x2="${x(now)}" y1="8" y2="93" stroke="var(--primary-color,#58c6c1)" stroke-width="1.5" stroke-dasharray="3 2"/><circle cx="${x(now)}" cy="${y(current.intensity)}" r="3.8" fill="${mixColor(current.colour)}" stroke="var(--primary-text-color)" stroke-width="1"/>
+   ${[0,6,12,18,24].map(h=>`<text x="${x(h*3600)}" y="108" text-anchor="middle">${String(h).padStart(2,'0')}:00</text>`).join('')}
+   </svg><div class="summary"><span>${this.t.now} <b>${clock(now).slice(0,5)}</b> · ${current.intensity}%</span><span>${this.t.next} <b>${esc(next.time.slice(0,5))}</b> · ${next.intensity}%</span></div>`;
+ }
+ render(){
+  const t=this.t,s=this.state,a=s?.attributes||{},on=s?.state==='on',avail=this.available,mode=a.operating_mode;
+  const brightness=on&&Number.isFinite(a.brightness)?Math.round(a.brightness/255*100):avail&&!on?0:null;
+  const min=Number.isFinite(a.min_color_temp_kelvin)?a.min_color_temp_kelvin:2700,max=Number.isFinite(a.max_color_temp_kelvin)?a.max_color_temp_kelvin:6500;
+  const kelvin=Number.isFinite(a.color_temp_kelvin)?Math.round(a.color_temp_kelvin):null;
+  const mix=kelvin!==null&&max>min?Math.round(Math.max(0,Math.min(200,(max-kelvin)/(max-min)*200))):100;
+  const glow=on?mixColor(mix):'var(--secondary-text-color,#aaa)';
+  const label=this.cfg.name||this.entry?.name||a.friendly_name||t.title;
+  const path='/skylight-schedule'+(this.entry?'?entry_id='+encodeURIComponent(this.entry.entry_id):'');
+  this.shadowRoot.innerHTML=`<style>
+  :host{display:block;color:var(--primary-text-color);font-family:var(--paper-font-body1_-_font-family,system-ui,sans-serif);--secondary:var(--secondary-text-color,#aaa);--accent:var(--primary-color,#58c6c1);--line:var(--divider-color,#444);--card:var(--ha-card-background,var(--card-background-color,#20252a))}
+  *{box-sizing:border-box}ha-card{display:block;border-radius:var(--ha-card-border-radius,16px);overflow:hidden;background:var(--card);border:1px solid var(--line);padding:16px}
+  .head{display:grid;grid-template-columns:48px minmax(0,1fr) 46px;align-items:center;gap:12px}.lamp{height:48px;width:48px;display:grid;place-items:center;border-radius:15px;color:${glow};background:color-mix(in srgb,${glow} 12%,transparent)}.lamp svg{width:26px;height:26px;filter:${on?'drop-shadow(0 0 7px '+glow+')':'none'}}
+  .title{font-size:15px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0 0 4px}.sub{color:var(--secondary);font-size:12px;line-height:1.4}.sub b{color:var(--primary-text-color);font-weight:600}.sw{border:0;border-radius:24px;width:46px;height:28px;display:flex;align-items:center;background:var(--line);padding:3px;cursor:pointer}.sw.on{background:var(--accent);justify-content:flex-end}.sw span{border-radius:50%;width:22px;height:22px;background:#fff}.sw:disabled{opacity:.5;cursor:default}
+  .color-line{margin-top:16px;display:flex;justify-content:space-between;font-size:12px;color:var(--secondary);align-items:center;gap:8px}.color-line b{color:${glow};font-size:13px;font-weight:600}.color{width:100%;height:28px;accent-color:${glow};margin:2px 0 0;cursor:pointer}.color{appearance:none;-webkit-appearance:none;background:transparent}.color::-webkit-slider-runnable-track{height:9px;border-radius:20px;background:linear-gradient(90deg,#83b9ff,#eaf2ff,#ffbc73)}.color::-moz-range-track{height:9px;border-radius:20px;background:linear-gradient(90deg,#83b9ff,#eaf2ff,#ffbc73)}.color::-webkit-slider-thumb{-webkit-appearance:none;width:19px;height:19px;border-radius:50%;background:#fff;border:2px solid #fff;box-shadow:0 1px 5px #0006;margin-top:-5px}.color::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#fff;border:2px solid #fff;box-shadow:0 1px 5px #0006}.color:disabled{opacity:.5;cursor:default}.scale{display:flex;justify-content:space-between;color:var(--secondary);font-size:10px}
+  .schedule-toggle{border:0;border-top:1px solid var(--line);background:transparent;color:inherit;width:100%;display:flex;align-items:center;justify-content:space-between;text-align:left;padding:13px 0 1px;margin-top:12px;cursor:pointer;font:inherit;font-size:13px;font-weight:600}.chevron{display:inline-block;font-size:18px;color:var(--secondary);transform:${this.open?'rotate(180deg)':'none'}}
+  .mini-chart{width:100%;display:block;height:auto;margin-top:10px}.mini-chart text{fill:var(--secondary);font-size:9px}.grid{stroke:var(--line);opacity:.65}.summary{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;color:var(--secondary);font-size:11px}.summary b{color:var(--primary-text-color)}
+  .actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}.action{font:inherit;font-size:12px;font-weight:600;color:var(--accent);border:1px solid var(--line);border-radius:10px;background:transparent;padding:9px 10px;text-decoration:none;cursor:pointer}.action:disabled{opacity:.45;cursor:default}.message{font-size:12px;color:var(--secondary);margin-top:10px;overflow-wrap:anywhere}.error{color:var(--error-color,#e26868)}.more{border:0;background:transparent;color:inherit;padding:0;text-align:left;min-width:0;cursor:pointer;font:inherit}
+  </style><ha-card>
+  <div class="head"><div class="lamp" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M5 8h14l2 5H3zM8 8V5h8v3M5 17l-2 2m9-2v3m7-3 2 2"/></svg></div>
+  <button class="more" id="more" title="${t.more}" ${!this.entityId?'disabled':''}><div class="title">${esc(label)}</div><div class="sub"><b>${avail?(on?t.on:t.off):t.unknown}</b>${brightness!==null?' · '+brightness+'%':''}${mode==='schedule'?' · '+t.modeAuto:mode==='manual'?' · '+t.modeManual:''}</div>${a.state_source==='assumed'?`<div class="sub">${t.assumed}</div>`:''}</button>
+  <button id="power" class="sw ${on?'on':''}" role="switch" aria-label="${t.light}" aria-checked="${on}" ${!avail||this.pending?'disabled':''}><span></span></button></div>
+  <div class="color-line"><span>${t.colour}</span><b id="temp">${on&&kelvin!==null?kelvin+' K':'—'}</b></div>
+  <input id="kelvin" class="color" type="range" min="${min}" max="${max}" step="50" value="${kelvin??Math.round((min+max)/2)}" style="direction:rtl" aria-label="${t.colour}" ${!on||!avail||this.pending?'disabled':''}>
+  <div class="scale"><span>${t.cold}</span><span>${t.warm}</span></div>
+  ${this.error?`<div class="message error">${esc(this.error)}</div>`:''}
+  <button id="expand" class="schedule-toggle" aria-expanded="${this.open}">${t.schedule}<span class="chevron">⌄</span></button>
+  ${this.open?`<div id="expanded">${this.plan?this.chart():`<div class="message">${esc(this.loading?t.loading:this.planError||t.noPlan)}</div>`}<div class="actions">
+  <button class="action" id="auto" ${!this.autoId||this.pending?'disabled':''}>${t.resume}</button>${this.entry?`<a class="action" href="${esc(path)}">${t.edit}</a><button class="action" id="refresh" ${this.loading?'disabled':''}>${t.refresh}</button>`:''}</div><div class="message">${t.readOnly}</div></div>`:''}
+  </ha-card>`;
+  const r=this.shadowRoot;
+  r.querySelector('#more')?.addEventListener('click',()=>this.more());
+  r.querySelector('#power')?.addEventListener('click',()=>this.command('light',on?'turn_off':'turn_on',{entity_id:this.entityId}));
+  const slider=r.querySelector('#kelvin');
+  slider?.addEventListener('input',e=>{this._editing=true;r.querySelector('#temp').textContent=e.target.value+' K';});
+  slider?.addEventListener('change',e=>{this._editing=false;this.command('light','turn_on',{entity_id:this.entityId,color_temp_kelvin:Number(e.target.value)});});
+  slider?.addEventListener('pointercancel',()=>{this._editing=false;this.render();});
+  r.querySelector('#expand')?.addEventListener('click',()=>{this.open=!this.open;this.render();if(this.open)this.readPlan();});
+  r.querySelector('#auto')?.addEventListener('click',()=>this.command('button','press',{entity_id:this.autoId}));
+  r.querySelector('#refresh')?.addEventListener('click',()=>this.readPlan(true));
+ }
+}
+class SkylightHyperspotCardEditor extends HTMLElement{
+ constructor(){super();this.attachShadow({mode:'open'});this.cfg={};this.entries=[];}
+ setConfig(config){this.cfg={...config};this.render();}
+ set hass(hass){this._hass=hass;if(!this.loaded){this.loaded=true;hass.callWS({type:DOMAIN+'/schedule_entries'}).then(entries=>{this.entries=entries;this.render();}).catch(()=>this.render());}}
+ connectedCallback(){this.render();}
+ render(){
+  const t=cockpitText[this._hass?.language?.startsWith('de')?'de':'en'];
+  this.shadowRoot.innerHTML=`<style>:host{display:block}label{display:block;margin:10px 0;font:inherit}select,input:not([type=checkbox]){background:var(--card-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:8px;padding:10px;width:100%;box-sizing:border-box;margin-top:4px}</style>
+  <label>${t.settings}<select id="entry"><option value="">${t.autoSelect}</option>${this.entries.map(e=>`<option value="${esc(e.entry_id)}" ${this.cfg.entry_id===e.entry_id?'selected':''}>${esc(e.name)}</option>`).join('')}</select></label>
+  <label>${t.label}<input id="name" value="${esc(this.cfg.name||'')}"></label><label><input id="expanded" type="checkbox" ${this.cfg.expanded?'checked':''}> ${t.expand}</label>`;
+  const r=this.shadowRoot;
+  for(const key of ['entry','name','expanded'])r.querySelector('#'+key).addEventListener('change',e=>{
+   const next={...this.cfg};if(key==='entry'){next.entry_id=e.target.value||undefined;const entry=this.entries.find(v=>v.entry_id===next.entry_id);next.light_entity=entry?.light_entity||undefined;next.auto_entity=entry?.auto_entity||undefined;}
+   else next[key]=key==='expanded'?e.target.checked:e.target.value;
+   this.cfg=next;this.dispatchEvent(new CustomEvent('config-changed',{detail:{config:next},bubbles:true,composed:true}));
+  });
+ }
+}
+if(!customElements.get('skylight-hyperspot-card'))customElements.define('skylight-hyperspot-card',SkylightHyperspotCard);
+if(!customElements.get('skylight-hyperspot-card-editor'))customElements.define('skylight-hyperspot-card-editor',SkylightHyperspotCardEditor);
+if(!window.customCards.some(c=>c.type==='skylight-hyperspot-card'))window.customCards.push({type:'skylight-hyperspot-card',name:'Skylight Hyperspot',description:'Compact lamp control with expandable native daily schedule.'});

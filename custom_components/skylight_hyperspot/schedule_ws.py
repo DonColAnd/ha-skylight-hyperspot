@@ -12,6 +12,7 @@ except ImportError:
 
 from homeassistant.components import websocket_api
 from homeassistant.helpers.storage import Store
+from homeassistant.helpers import entity_registry as er
 from .api import SkylightApiError
 from .const import DOMAIN
 from .schedule import FIRMWARE, compile_schedule, from_json, parse_schedule, revision
@@ -146,8 +147,11 @@ async def save_plan(hass, entry_id, expected, rows):
 @websocket_api.websocket_command({"type": DOMAIN + "/schedule_entries"})
 @websocket_api.require_admin
 def entries(hass, connection, msg):
+    registry = er.async_get(hass)
     connection.send_result(msg["id"], [
-        {"entry_id": e.entry_id, "name": e.title}
+        {"entry_id": e.entry_id, "name": e.title,
+         "light_entity": registry.async_get_entity_id("light", DOMAIN, f"{e.entry_id}_light"),
+         "auto_entity": registry.async_get_entity_id("button", DOMAIN, f"{e.entry_id}_auto_button")}
         for e in hass.config_entries.async_entries(DOMAIN)
         if e.entry_id in hass.data.get(DOMAIN, {})
     ])

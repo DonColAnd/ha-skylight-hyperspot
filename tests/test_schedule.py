@@ -206,6 +206,8 @@ async def test_real_ha_websocket_editor(hass, enable_custom_integrations, hass_w
         return await client.receive_json()
     result=await ws(admin,"schedule_entries")
     assert result["success"] and result["result"][0]["entry_id"]==entry.entry_id
+    assert result["result"][0]["light_entity"].startswith("light.")
+    assert result["result"][0]["auto_entity"].startswith("button.")
     for cmd in ("schedule_entries","schedule_read","schedule_backup","schedule_save","schedule_resume"):
         kw={} if cmd=="schedule_entries" else {"entry_id":entry.entry_id}
         if cmd=="schedule_save":kw.update(revision=revision(BASE),points=[p.as_dict() for p in NEW])

@@ -129,3 +129,22 @@ the previously selected point and its original draft values.
 
 The dashed playhead and its marker can also be dragged directly on the
 chart, or clicked elsewhere on the chart during playback to seek.
+
+### Compact dashboard card (Alpha 6)
+
+In the Lovelace card picker, choose **Skylight Hyperspot**. The first
+configured lamp is discovered automatically; use the visual card editor to
+choose a different lamp or expand the schedule by default. The compact card
+shows normal on/off, current brightness and a colour-temperature slider;
+tap the lamp name for Home Assistant's usual more-info controls.
+Expand **Daily schedule** for the native daily curve, current-time marker,
+upcoming point, Auto button and link to the full editor. The schedule is
+read-only in this card and loads only when expanded. It does not create
+helpers or automations. Admin access is necessary to read the native plan.
+Optional YAML:
+
+```yaml
+type: custom:skylight-hyperspot-card
+name: Aquarium
+expanded: false
+```

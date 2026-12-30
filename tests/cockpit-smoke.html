@@ -1,0 +1,27 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Skylight cockpit smoke</title><style>body{margin:0;background:#111b23;--primary-text-color:#edf6fb;--card-background-color:#1b282d;--secondary-text-color:#a6b6bf;--primary-color:#5acac0;--divider-color:#3a4950;font-family:system-ui}main{max-width:440px;margin:auto;padding:16px}h2{font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#a6b6bf;margin:14px 0 8px}</style></head><body><main><pre id="result">RUNNING</pre><h2>Aquarium · Licht</h2><skylight-hyperspot-card id="card"></skylight-hyperspot-card></main><script src="../custom_components/skylight_hyperspot/schedule-editor.js"></script><script>
+(async()=>{
+ const card=document.getElementById('card');const result=document.getElementById('result');let reads=0,calls=[],more=null;
+ const p=[{time:'07:30:00',colour:150,intensity:0},{time:'09:00:00',colour:80,intensity:90},{time:'15:00:00',colour:100,intensity:100},{time:'20:30:00',colour:170,intensity:0}];
+ const state={state:'on',attributes:{brightness:204,color_temp_kelvin:4950,min_color_temp_kelvin:2700,max_color_temp_kelvin:6500,operating_mode:'schedule',state_source:'reported_pwm'}};
+ const hass={language:'de',config:{time_zone:'Europe/Berlin'},states:{'light.test':state,'button.test_auto':{state:'unknown'}},callWS:async m=>{if(m.type.endsWith('schedule_entries'))return [{entry_id:'one',name:'Skylight Hyperspot',light_entity:'light.test',auto_entity:'button.test_auto'}];if(m.type.endsWith('schedule_read')){reads++;return {points:p,mode:'schedule'};}throw Error(m.type);},callService:async(...a)=>calls.push(a)};
+ card.setConfig({type:'custom:skylight-hyperspot-card',name:'Aquarium 90P'});card.hass=hass;
+ card.addEventListener('hass-more-info',e=>more=e.detail.entityId);
+ const r=card.shadowRoot,q=s=>r.querySelector(s),assert=(b,m)=>{if(!b)throw Error(m);},wait=()=>new Promise(r=>setTimeout(r,30));
+ await wait();assert(q('.title').textContent==='Aquarium 90P'&&q('.sub').textContent.includes('80%'),'auto discovery and actual state');
+ assert(reads===0&&calls.length===0&&!q('#expanded'),'collapsed default without writes or plan read');
+ q('#more').click();assert(more==='light.test','more info uses selected lamp');
+ q('#power').click();await wait();assert(calls[0][0]==='light'&&calls[0][1]==='turn_off'&&calls[0][2].entity_id==='light.test','correct light service');
+ const slider=q('#kelvin');slider.value=4000;slider.dispatchEvent(new Event('input',{bubbles:true}));assert(q('#temp').textContent==='4000 K'&&calls.length===1,'slider shows draft without write');
+ slider.dispatchEvent(new Event('change',{bubbles:true}));await wait();assert(calls[1][2].color_temp_kelvin===4000,'colour native service');
+ q('#expand').click();await wait();assert(reads===1&&q('.mini-chart')&&q('.summary').textContent.includes('Nächster Punkt'),'expanded schedule and now marker');
+ assert(q('a.action').getAttribute('href')==='/skylight-schedule?entry_id=one','matching lamp editor');
+ q('#auto').click();await wait();assert(calls[2][0]==='button'&&calls[2][2].entity_id==='button.test_auto','native resume action');
+ q('#expand').click();assert(!q('#expanded')&&reads===1,'collapse');
+ // A second fixture simulates a state update and shows the expanded variant.
+ hass.states['light.test']={...state,state:'off'};card.hass=hass;assert(q('#kelvin').disabled&&q('.sub').textContent.includes('Aus'),'off state and disabled colour command');
+ hass.states['light.test']=state;card.hass=hass;q('#expand').click();await wait();
+ assert(q('.mini-chart')&&r.querySelector('ha-card').scrollWidth<=r.querySelector('ha-card').clientWidth+2,'no overflow');
+ const ce=SkylightHyperspotCard.getConfigElement();document.body.append(ce);ce.setConfig({type:'custom:skylight-hyperspot-card'});ce.hass=hass;await wait();assert(ce.shadowRoot.querySelector('#entry option[value=one]'),'visual editor lamp discovery');ce.remove();
+ result.textContent='PASS: compact light card, native controls, expand/collapse, state, config, layout';result.style.display='none';document.body.dataset.result='PASS';
+})().catch(e=>{document.body.dataset.result='FAIL';document.getElementById('result').textContent='FAIL: '+e.message;console.error(e);});
+</script></body></html>
