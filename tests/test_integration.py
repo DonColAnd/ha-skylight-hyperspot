@@ -344,3 +344,31 @@ async def test_live_manual_service_then_schedule_and_restore(hass, enable_custom
     assert hass.states.get(LIGHT).attributes["brightness"] == 204
     assert abs(hass.states.get(LIGHT).attributes["color_temp_kelvin"] - 4600) <= 5
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_auto_settle_updates_delayed_pwm_without_waiting_minute(hass, enable_custom_integrations, lamp, freezer):
+    firmware, manual, off, auto = lamp
+    SkylightHyperspotApi.status.return_value = LampStatus(False, 511, 315)
+    entry = await setup(hass)
+    # Hardware confirms automatic mode immediately, but the output still reads 50%.
+    SkylightHyperspotApi.status.return_value = LampStatus(True, 511, 315)
+    await call(hass, BUTTON, "press")
+    assert hass.states.get(LIGHT).state == STATE_ON
+    assert hass.states.get(LIGHT).attributes["operating_mode"] == "schedule"
+    SkylightHyperspotApi.status.return_value = LampStatus(True, 0, 0)
+    freezer.tick(timedelta(seconds=1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.get(LIGHT).state == STATE_OFF
+    assert auto.await_count == 1 and not manual.await_count and not off.await_count
+    # A subsequent manual light operation cancels scheduled follow-up checks.
+    SkylightHyperspotApi.status.return_value = LampStatus(False, 511, 315)
+    await call(hass, LIGHT, "turn_on", brightness=128)
+    before = SkylightHyperspotApi.status.await_count
+    freezer.tick(timedelta(seconds=20))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert SkylightHyperspotApi.status.await_count == before
+    assert hass.states.get(LIGHT).attributes["operating_mode"] == "manual"
+    assert await hass.config_entries.async_unload(entry.entry_id)

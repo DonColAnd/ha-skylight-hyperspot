@@ -41,7 +41,7 @@ Known behavior:
 - May not instantly apply the current schedule state
 - Behavior may differ between firmware versions and Skylight models
 
-The lamp retains and executes its own saved schedule. On the tested AQCT-3, Home Assistant reads the resulting output immediately after resuming the schedule and then every 60 seconds. Resuming Auto never rewrites the saved schedule. Only an explicit save in the new editor can change the stored plan.
+The lamp retains and executes its own saved schedule. On the tested AQCT-3, Home Assistant reads the resulting output immediately after resuming the schedule, with a bounded series of read-only follow-up checks while the controller settles, then every 60 seconds. Resuming Auto never rewrites the saved schedule. Only an explicit save in the new editor can change the stored plan.
 
 ## Installation
 
@@ -87,7 +87,7 @@ Safety: a fresh read of both native schedule endpoints and revision check preven
 
 ### State and connection recovery
 
-For the tested AQCT-3 (firmware `1.6.5.U.0`), the local `ctrl=g7` readback reports the operating mode and both actual PWM outputs, including during the lamp's native schedule. The integration uses these values to update on/off and brightness immediately after commands and every 60 seconds. Color temperature is an approximate reconstruction from the warm/cold channel mix, not a sensor measurement. Brightness is the brighter channel's normalized intensity, matching the integration's existing command convention.
+For the tested AQCT-3 (firmware `1.6.5.U.0`), the local `ctrl=g7` readback reports the operating mode and both actual PWM outputs, including during the lamp's native schedule. The integration uses these values to update on/off and brightness immediately after commands and every 60 seconds. Returning to Auto also triggers five short follow-up reads over roughly 16 seconds, so temporarily stale manual output does not remain on the dashboard for a minute. New manual commands or preview updates cancel the burst. Color temperature is an approximate reconstruction from the warm/cold channel mix, not a sensor measurement. Brightness is the brighter channel's normalized intensity, matching the integration's existing command convention.
 
 The native schedule remains on the lamp. Resuming it outside the lighting window reports **off** instead of keeping the last manual brightness; the sunrise/sunset follows via polling. A missing or unrecognized readback never claims a specific scheduled brightness. Other models/firmwares fall back to **assumed state** and firmware reachability polling; when switching to Auto, state becomes unknown until a valid readback or a new manual command. The last manual brightness and color preference is restored independently after a restart. Normal startup and polling do not change the lighting. An interrupted, explicitly activated Live preview has a recovery marker and attempts to resume the stored automatic programme on restart.
 

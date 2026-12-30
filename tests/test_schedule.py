@@ -88,6 +88,7 @@ class FakeLamp:
         self.raw_crc="00000000"
         self.events=[]
         self.on_schedule=AsyncMock()
+        self.on_preview=AsyncMock()
         self.mode=True
         self.fw="1.6.5.U.0"
         self.bad_crc_once=False

@@ -14,6 +14,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
 from .api import LampStatus, SkylightApiError, SkylightHyperspotApi
@@ -29,6 +30,8 @@ from .const import (
 from .entity import SkylightEntity
 
 SCAN_INTERVAL = timedelta(seconds=POLL_INTERVAL_SECONDS)
+# Short, read-only follow-up after returning to Auto; ordinary polling remains 60 s.
+AUTO_SETTLE_DELAYS = (0.5, 1, 2, 4, 8)
 
 
 async def async_setup_entry(
@@ -94,6 +97,8 @@ class SkylightHyperspotLight(SkylightEntity, LightEntity, RestoreEntity):
         self._mode: str | None = None
         self._had_readback = False
         self._live_readback = False
+        self._settle_cancel = None
+        self._settle_generation = 0
 
     @staticmethod
     def _valid_int(value: Any, minimum: int, maximum: int, default: int) -> int:
@@ -129,11 +134,43 @@ class SkylightHyperspotLight(SkylightEntity, LightEntity, RestoreEntity):
             elif last is not None and last.state in (STATE_ON, STATE_OFF):
                 self._attr_is_on = last.state == STATE_ON
         self.api.on_schedule = self._async_schedule_activated
+        self.api.on_preview = self._async_preview_changed
         self.async_on_remove(self._remove_schedule_listener)
 
     def _remove_schedule_listener(self) -> None:
+        self._cancel_settle()
         if self.api.on_schedule == self._async_schedule_activated:
             self.api.on_schedule = None
+        if self.api.on_preview == self._async_preview_changed:
+            self.api.on_preview = None
+
+    def _cancel_settle(self):
+        self._settle_generation += 1
+        if self._settle_cancel is not None:
+            self._settle_cancel()
+            self._settle_cancel = None
+
+    def _schedule_settle(self, generation, index=0):
+        """Poll observed output briefly without delaying a service response."""
+        if index >= len(AUTO_SETTLE_DELAYS):
+            return
+
+        async def followup(_now):
+            if generation != self._settle_generation:
+                return
+            async with self._command_lock:
+                if generation != self._settle_generation:
+                    return
+                self._settle_cancel = None
+                if not await self._read_actual_status():
+                    # Existing regular polling handles recovery. Do not invent output.
+                    self._mode = "schedule"
+                    self._attr_is_on = None
+                self.async_write_ha_state()
+                if generation == self._settle_generation:
+                    self._schedule_settle(generation, index + 1)
+
+        self._settle_cancel = async_call_later(self.hass, AUTO_SETTLE_DELAYS[index], followup)
 
     @property
     def extra_restore_state_data(self) -> ExtraStoredData:
@@ -197,8 +234,20 @@ class SkylightHyperspotLight(SkylightEntity, LightEntity, RestoreEntity):
 
     async def _async_schedule_activated(self) -> None:
         """The button owns the shared lock; invalidate old manual output now."""
+        self._cancel_settle()
         self._mode = "schedule"
         self._attr_is_on = None
+        self._attr_available = True
+        await self._read_actual_status()
+        self.async_write_ha_state()
+        # The controller can acknowledge Auto before its PWM has settled.
+        # An immediately reported manual level may be stale; keep checking briefly.
+        self._schedule_settle(self._settle_generation)
+
+    async def _async_preview_changed(self) -> None:
+        """A preview command is manual, not a request to resume the schedule."""
+        self._cancel_settle()
+        self._mode = "manual"
         self._attr_available = True
         await self._read_actual_status()
         self.async_write_ha_state()
@@ -239,6 +288,7 @@ class SkylightHyperspotLight(SkylightEntity, LightEntity, RestoreEntity):
         # Keep commands awaited so failures reach Home Assistant's service caller.
         # Commit assumed state only once the lamp acknowledges the command.
         async with self._command_lock:
+            self._cancel_settle()
             brightness = kwargs.get(ATTR_BRIGHTNESS, self._attr_brightness if self._attr_is_on else self._manual_brightness)
             kelvin = kwargs.get(ATTR_COLOR_TEMP_KELVIN, self._attr_color_temp_kelvin if self._attr_is_on else self._manual_kelvin)
             cold, warm = self._calculate_values(brightness, kelvin)
@@ -255,6 +305,7 @@ class SkylightHyperspotLight(SkylightEntity, LightEntity, RestoreEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         async with self._command_lock:
+            self._cancel_settle()
             await self._async_command(
                 self.api.turn_off,
                 "Could not turn off the Skylight Hyperspot light. Check the connection.",

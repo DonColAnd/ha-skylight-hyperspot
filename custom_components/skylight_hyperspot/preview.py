@@ -127,8 +127,8 @@ class Preview:
             else:
                 raise SkylightApiError("Live preview output could not be verified.")
             self.last = target
-            if self.api.on_schedule is not None:
-                await self.api.on_schedule()
+            if self.api.on_preview is not None:
+                await self.api.on_preview()
         self.arm()
         return {"active": True, "intensity": intensity, "colour": colour}
 
