@@ -26,7 +26,7 @@ async def test_firmware_success_read_only():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("body,status", [("", 200), ("<html>login</html>", 200), ("redirect", 302)])
+@pytest.mark.parametrize("body,status", [("", 200), ("<html>login</html>", 200), ("OK", 200), ("not a controller", 200), ("redirect", 302)])
 async def test_bad_firmware(body, status):
     api, _, _ = make_api(body, status)
     with pytest.raises(SkylightApiError):
@@ -44,11 +44,12 @@ async def test_exception_wrapped(error):
 
 @pytest.mark.asyncio
 async def test_manual_protocol_unchanged():
-    api, session, _ = make_api("OK")
+    api, session, context = make_api("Lamp is in manual mode.")
     await api.set_manual(10001, -1)
     assert session.get.call_args.kwargs["params"] == {"params": "h_2_10000_0:"}
     await api.turn_off()
     assert session.get.call_args.kwargs["params"] == {"params": "h_2_0_0:"}
+    context.__aenter__.return_value.text.return_value = "Lamp is turned on."
     await api.auto()
     assert session.get.call_args.kwargs["params"] == {"params": "a"}
 
@@ -96,3 +97,16 @@ async def test_status_query_is_read_only():
     api, session, _ = make_api(g7("1", "511", "315"))
     assert await api.status() == LampStatus(True, 511, 315)
     session.get.assert_called_once_with("http://lamp.example/scheduleSettings", params={"ctrl":"g7"}, allow_redirects=False)
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["auto", "turn_off"])
+async def test_http_success_without_lamp_ack_is_failure(command):
+    api, _, _ = make_api("Invalid command")
+    with pytest.raises(SkylightApiError, match="acknowledge"):
+        await getattr(api, command)()
+
+
+@pytest.mark.asyncio
+async def test_real_firmware_format():
+    api, _, _ = make_api("1.6.5.U.0")
+    assert await api.firmware() == "1.6.5.U.0"

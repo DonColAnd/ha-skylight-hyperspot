@@ -95,19 +95,25 @@ class SkylightHyperspotApi:
     async def set_manual(self, cold: int, warm: int) -> str:
         cold = max(0, min(10000, int(cold)))
         warm = max(0, min(10000, int(warm)))
-        return await self._get(f"h_2_{cold}_{warm}:")
+        response = (await self._get(f"h_2_{cold}_{warm}:")).strip()
+        if response != "Lamp is in manual mode.":
+            raise SkylightApiError("Controller did not acknowledge manual mode")
+        return response
 
     async def turn_off(self) -> str:
         return await self.set_manual(0, 0)
 
     async def auto(self) -> str:
         # Known command from reverse engineering: returns "Lamp is turned on."
-        return await self._get(AUTO_COMMAND)
+        response = (await self._get(AUTO_COMMAND)).strip()
+        if response != "Lamp is turned on.":
+            raise SkylightApiError("Controller did not acknowledge automatic mode")
+        return response
 
     async def firmware(self) -> str:
         firmware = (await self._get("n")).strip()
         # A captive portal / generic HTML response is not a lamp firmware reply.
-        if not firmware or firmware.lstrip().startswith("<"):
+        if not re.fullmatch(r"[0-9]+(?:\.[0-9A-Za-z]+){2,5}", firmware):
             raise SkylightApiError("Invalid firmware response")
         return firmware
 

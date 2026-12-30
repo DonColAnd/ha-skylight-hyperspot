@@ -12,7 +12,8 @@ Custom Home Assistant integration for Skylight Hyperspot aquarium lights.
 - Brightness control
 - Color temperature / warm-white / cold-white mixing
 - Auto mode button with live AQCT-3 state synchronization
-- Experimental native daily schedule editor (AQCT-3, verified firmware 1.6.5.U.0)
+- Experimental native daily schedule editor and live day playback (AQCT-3, verified firmware 1.6.5.U.0)
+- Compact dashboard card with expandable schedule overview
 - No cloud required
 
 ## Notes
@@ -44,6 +45,8 @@ The lamp retains and executes its own saved schedule. On the tested AQCT-3, Home
 
 ## Installation
 
+The minimum supported Home Assistant version for v0.3.5 is 2026.10.4 (tested baseline).
+
 ### Home Assistant Marketplace / HACS
 
 1. Open **Marketplace** (HACS) in Home Assistant and search for **Skylight Hyperspot**.
@@ -65,7 +68,7 @@ If the integration is not listed yet, add the custom repository as a fallback:
    - **Light**: on/off, brightness and warm/cold color temperature (2700–6500 K).
    - **Auto / Schedule** button: resumes the lamp's built-in schedule (experimental).
 
-### Native schedule editor (v0.3.5-alpha.3)
+### Native schedule editor (experimental)
 
 Open **Skylight** in the Home Assistant sidebar (administrator only). It is registered by the integration automatically after restarting HA; refresh your browser if it still has the old frontend. Alternatively, add the **Skylight Schedule Editor** card to an existing dashboard using the card picker, or use this YAML:
 
@@ -73,12 +76,12 @@ Open **Skylight** in the Home Assistant sidebar (administrator only). It is regi
 type: custom:skylight-schedule-card
 ```
 
-1. Select the configured lamp. The editor imports the actual native daily programme, including time, intensity and colour mix. Opening the editor, refreshing, selecting or dragging a point never writes to the lamp.
+1. Select the configured lamp. The editor imports the actual native daily programme, including time, intensity and colour mix. Opening and refreshing the editor are read-only. Selecting or dragging a point changes only the draft unless Live preview has been explicitly enabled.
 2. Edit the daily curve by dragging its points, or select a point and use its time field and sliders. Add or remove points (2–10, at least one minute apart). Intensity ranges from 0 to 100%; native colour mix ranges from 0 (cool only), through 100 (both channels), to 200 (warm only). The coloured curve previews the mix, brightness and midnight transition. The lamp's actual output depends on its calibration.
 3. Resume **Auto / Schedule** with the editor button or the existing HA entity if the lamp is in manual mode. Click **Review & save**, then **Apply to lamp**. This explicit action sends the native schedule. The lamp continues independently if HA is offline.
 4. **Load backup as draft** brings back the previous stored programme. Review and apply it if desired; opening the backup never changes the device.
 
-The editor currently enables saving only on the AQCT-3 running firmware `1.6.5.U.0`, the hardware/firmware combination verified with a native round trip. Other firmware/model combinations remain on the existing light and Auto button. This is an experimental alpha; we verified identical native schedule replay on physical hardware and tested edited curves using a simulated lamp and the real HA API. New time/colour combinations have not yet been exhaustively verified on hardware.
+The editor currently enables saving only on the AQCT-3 running firmware `1.6.5.U.0`, the hardware/firmware combination verified with a native round trip. Other firmware/model combinations remain on the existing light and Auto button. The native schedule editor is experimental even in this release; an identical native schedule replay was verified on physical hardware and edited curves were tested using a simulated lamp and the real HA API. New time/colour combinations have not yet been exhaustively verified on hardware.
 
 Safety: a fresh read of both native schedule endpoints and revision check prevent overwriting stale data; a per-lamp, readback-verified backup is persisted in HA before transmitting. The upload is serialized with manual light commands, uses native boundary/crossover samples, requires both controller CRCs to match before committing, and verifies all points and automatic mode after saving. A failed transfer attempts one verified restoration of the previous schedule; if the controller cannot be reached or restoration is uncertain, it reports failure and retains the backup. Do not edit the lamp simultaneously in SL Control. Loading a dashboard, startup, polling or switching views never sends a schedule. Saving may briefly start the updated light curve. No external service receives the plan.
 
@@ -86,17 +89,13 @@ Safety: a fresh read of both native schedule endpoints and revision check preven
 
 For the tested AQCT-3 (firmware `1.6.5.U.0`), the local `ctrl=g7` readback reports the operating mode and both actual PWM outputs, including during the lamp's native schedule. The integration uses these values to update on/off and brightness immediately after commands and every 60 seconds. Color temperature is an approximate reconstruction from the warm/cold channel mix, not a sensor measurement. Brightness is the brighter channel's normalized intensity, matching the integration's existing command convention.
 
-The native schedule remains on the lamp. Resuming it outside the lighting window reports **off** instead of keeping the last manual brightness; the sunrise/sunset follows via polling. A missing or unrecognized readback never claims a specific scheduled brightness. Other models/firmwares fall back to **assumed state** and firmware reachability polling; when switching to Auto, state becomes unknown until a valid readback or a new manual command. The last manual brightness and color preference is restored independently after a restart. No startup or polling command changes the lighting.
+The native schedule remains on the lamp. Resuming it outside the lighting window reports **off** instead of keeping the last manual brightness; the sunrise/sunset follows via polling. A missing or unrecognized readback never claims a specific scheduled brightness. Other models/firmwares fall back to **assumed state** and firmware reachability polling; when switching to Auto, state becomes unknown until a valid readback or a new manual command. The last manual brightness and color preference is restored independently after a restart. Normal startup and polling do not change the lighting. An interrupted, explicitly activated Live preview has a recovery marker and attempts to resume the stored automatic programme on restart.
 
 The status response contains device/network metadata. Only mode and two validated numeric channel values are interpreted; no raw response, credentials, or network metadata is logged or stored. Unknown formats are rejected conservatively.
 
 Both entities periodically check reachability (every 60 seconds); the button uses the read-only firmware query. If the connection drops they become unavailable; after a successful check they recover automatically without restarting Home Assistant. Failed commands report a service-call error rather than silently succeeding. No automatic replay of a failed command is attempted.
 
-## Disclaimer
-
-This project is not affiliated with Skylight.
-
-### Live preview (Alpha 4)
+### Live preview (experimental)
 
 The optional **Live preview** toggle temporarily applies the selected
 schedule point's brightness and cool/warm mix to the actual lamp while
@@ -112,7 +111,7 @@ manual light commands are paused during live preview.
 For the unofficial, verified AQCT-3 protocol description, see
 [SKYLIGHT-AQCT3-API.txt](docs/SKYLIGHT-AQCT3-API.txt).
 
-### Accelerated day playback (Alpha 5)
+### Accelerated day playback (experimental)
 
 Use the timeline slider to inspect any time of day, or press Play for a
 30-second, 1, 2, 3, 5 or 10-minute full-day preview. The playhead follows the daily
@@ -123,14 +122,14 @@ the end resumes Auto without modifying the stored schedule. Pause holds
 the currently previewed time (subject to the live-preview lease). Stop
 returns to point editing; the draft remains intact.
 
-Alpha 6: the lower time, brightness and colour controls become read-only
+The lower time, brightness and colour controls become read-only
 playback indicators and follow the current playhead. Stopping restores
 the previously selected point and its original draft values.
 
 The dashed playhead and its marker can also be dragged directly on the
 chart, or clicked elsewhere on the chart during playback to seek.
 
-### Compact dashboard card (Alpha 6)
+### Compact dashboard card
 
 In the Lovelace card picker, choose **Skylight Hyperspot**. The first
 configured lamp is discovered automatically; use the visual card editor to
@@ -148,3 +147,7 @@ type: custom:skylight-hyperspot-card
 name: Aquarium
 expanded: false
 ```
+
+## Disclaimer
+
+This unofficial community integration is not affiliated with Skylight.
