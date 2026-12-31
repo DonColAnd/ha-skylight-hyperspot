@@ -1,2 +1,4 @@
 # Home Assistant Core 2026.10.4, Python 3.14
+# Use the matching Core constraints to prevent incompatible transitive upgrades.
+-c https://raw.githubusercontent.com/home-assistant/core/357cae5c598dfcd7a0ea7dc5b1facccd4ec6037b/homeassistant/package_constraints.txt
 pytest-homeassistant-custom-component==0.13.375

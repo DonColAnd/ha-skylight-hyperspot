@@ -2,7 +2,8 @@
   "domain": "skylight_hyperspot",
   "name": "Skylight Hyperspot",
   "after_dependencies": [
-    "frontend"
+    "frontend",
+    "http"
   ],
   "codeowners": [
     "@DonColAnd"
